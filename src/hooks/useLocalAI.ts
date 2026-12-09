@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LocalAIClient, getLightweightWebLLMModels } from '../kit/client';
 import { probeHardwareCapabilities } from '../kit/gpuProbe';
+import { resolveMirrorSource } from '../kit/mirror';
 import { clearModelCaches, inspectStorageCaches } from '../kit/modelCache';
-import { decideInferenceRoute, streamCloudChatCompletion } from '../kit/router';
+import { completedChatHistory, decideInferenceRoute, streamCloudChatCompletion } from '../kit/router';
 import type {
   CacheStats,
   ChatTurn,
@@ -15,6 +16,7 @@ import type {
   RagIndexStats,
   RagSearchHit,
   RoutePolicy,
+  RetrievalCase,
   SearchMode,
 } from '../kit/types';
 
@@ -33,56 +35,26 @@ export const EMBEDDING_PRESETS = [
   },
 ] as const;
 
-export interface MirrorSource {
-  /** Host for Transformers.js model files */
-  host: string;
-  /** Transformers.js path template */
-  pathTemplate: string;
-  /** HF-compatible host for WebLLM (null = keep WebLLM default huggingface.co) */
-  webllmHost: string | null;
-}
-
-export function resolveMirrorSource(preset: MirrorPreset, customUrl: string): MirrorSource {
-  switch (preset) {
-    case 'modelscope':
-      // ModelScope mirrors most Xenova/onnx-community repos with CORS enabled,
-      // but uses a different URL layout and the `master` branch.
-      return {
-        host: 'https://www.modelscope.cn',
-        pathTemplate: 'models/{model}/resolve/master/',
-        webllmHost: null,
-      };
-    case 'hf-mirror':
-      return {
-        host: 'https://hf-mirror.com',
-        pathTemplate: '{model}/resolve/{revision}/',
-        webllmHost: 'https://hf-mirror.com',
-      };
-    case 'huggingface':
-      return {
-        host: 'https://huggingface.co',
-        pathTemplate: '{model}/resolve/{revision}/',
-        webllmHost: 'https://huggingface.co',
-      };
-    default: {
-      const host = customUrl.trim() || 'https://www.modelscope.cn';
-      return { host, pathTemplate: '{model}/resolve/{revision}/', webllmHost: host };
-    }
-  }
+// A queued Comlink call can finish after the user has cancelled this turn.
+function waitForRetrieval(lookup: Promise<{ hits: RagSearchHit[] }>, signal: AbortSignal) {
+  return new Promise<{ hits: RagSearchHit[] } | null>(resolve => {
+    const stop = () => resolve(null);
+    signal.addEventListener('abort', stop, { once: true });
+    if (signal.aborted) stop();
+    lookup.then(resolve, stop).finally(() => signal.removeEventListener('abort', stop));
+  });
 }
 
 export function useLocalAI() {
   const clientRef = useRef<LocalAIClient | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  if (!clientRef.current) {
-    clientRef.current = new LocalAIClient();
-  }
+  const nextTurnId = useRef(0);
 
   const webllmModels = useMemo(() => getLightweightWebLLMModels(), []);
 
   const [capabilities, setCapabilities] = useState<HardwareCapabilities | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
+  const [cacheMessage, setCacheMessage] = useState('');
 
   const [mirrorPreset, setMirrorPreset] = useState<MirrorPreset>('modelscope');
   const [customMirrorHost, setCustomMirrorHost] = useState<string>('https://cdn.your-company.com/hf-models');
@@ -137,6 +109,7 @@ export function useLocalAI() {
   }, []);
 
   useEffect(() => {
+    clientRef.current = new LocalAIClient();
     void refreshProbe();
     void refreshCaches();
     return () => {
@@ -147,22 +120,31 @@ export function useLocalAI() {
   }, [refreshProbe, refreshCaches]);
 
   const clearCaches = useCallback(async () => {
-    const res = await clearModelCaches();
-    await refreshCaches();
-    return res;
-  }, [refreshCaches]);
+    try {
+      const removed = await clearModelCaches(EMBEDDING_PRESETS.map(m => m.id), webllmModels);
+      setCacheMessage(`已清理 ${removed} 个模型缓存文件`);
+      await refreshCaches();
+    } catch (err) {
+      setCacheMessage(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [refreshCaches, webllmModels]);
 
   const initEmbedding = useCallback(async () => {
     const client = clientRef.current;
     if (!client) return;
     setEmbeddingLoading(true);
     setEmbeddingError(null);
+    setEmbeddingInfo(null);
+    setEmbeddingProgress(null);
+    setSearchHits([]);
+    setLastSearchMs(null);
     try {
       const result = await client.initEmbedding(
         {
           modelId: embeddingModelId,
           device: embeddingDevice,
           remoteHost: mirrorSource.host,
+          revision: mirrorSource.revision,
           remotePathTemplate: mirrorSource.pathTemplate,
         },
         (progress) => setEmbeddingProgress(progress)
@@ -173,10 +155,12 @@ export function useLocalAI() {
       await refreshCaches();
     } catch (err) {
       setEmbeddingError(err instanceof Error ? err.message : String(err));
+      setEmbeddingProgress(null);
+      setRagStats(await client.getRagStats());
     } finally {
       setEmbeddingLoading(false);
     }
-  }, [embeddingModelId, embeddingDevice, mirrorSource.host, mirrorSource.pathTemplate, refreshCaches]);
+  }, [embeddingModelId, embeddingDevice, mirrorSource.host, mirrorSource.pathTemplate, mirrorSource.revision, refreshCaches]);
 
   const disposeEmbedding = useCallback(async () => {
     const client = clientRef.current;
@@ -223,6 +207,11 @@ export function useLocalAI() {
     setLastSearchMs(null);
   }, []);
 
+  const compareRetrieval = useCallback(async (cases: RetrievalCase[]) => {
+    if (!clientRef.current) throw new Error('本地引擎尚未就绪。');
+    return clientRef.current.compareRetrieval(cases);
+  }, []);
+
   const initLlm = useCallback(async () => {
     const client = clientRef.current;
     if (!client) return;
@@ -259,75 +248,57 @@ export function useLocalAI() {
     async (prompt: string, useRagContext: boolean) => {
       const client = clientRef.current;
       const trimmed = prompt.trim();
-      if (!client || !trimmed || streaming) return;
-
-      const userTurn: ChatTurn = {
-        id: `u_${Date.now()}`,
-        role: 'user',
-        content: trimmed,
-      };
-      const assistantId = `a_${Date.now()}`;
-
-      let citations: RagSearchHit[] = [];
-      if (useRagContext && ragStats.chunkCount > 0) {
-        try {
-          const mode: SearchMode = embeddingInfo ? 'hybrid' : 'fulltext';
-          const res = await client.searchIndex(trimmed, mode, 3);
-          citations = res.hits;
-        } catch {
-          citations = [];
-        }
-      }
-
-      const routeDecision = decideInferenceRoute({
-        policy: routePolicy,
-        prompt: trimmed,
-        capabilities,
-        localLlmReady: Boolean(llmReadyModel),
-        cloudConfigured: Boolean(cloudConfig.baseUrl && cloudConfig.apiKey),
-      });
-
-      setChatTurns((prev) => [
-        ...prev,
-        userTurn,
-        {
-          id: assistantId,
-          role: 'assistant',
-          content: '',
-          routeDecision,
-          citations: citations.length > 0 ? citations : undefined,
-        },
-      ]);
-
-      const contextBlock =
-        citations.length > 0
-          ? `以下是从本地知识库检索到的参考片段，请优先依据这些内容简洁作答：\n${citations
-              .map((c, i) => `[${i + 1}] (${c.title}) ${c.content}`)
-              .join('\n\n')}`
-          : '你是一个严谨的前端与 AI 工程助手，请用简洁清晰的中文回答。';
-
-      const historyMessages = chatTurns.slice(-4).map((t) => ({
-        role: t.role,
-        content: t.content,
-      }));
-
-      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-        { role: 'system', content: contextBlock },
-        ...historyMessages,
-        { role: 'user', content: trimmed },
-      ];
-
+      if (!client || !trimmed || streaming || abortRef.current) return;
       const controller = new AbortController();
       abortRef.current = controller;
       setStreaming(true);
 
+      const id = ++nextTurnId.current;
+      const assistantId = 'a_' + id;
+      const retrieve = useRagContext && ragStats.chunkCount > 0;
+      setChatTurns(prev => [...prev,
+        { id: 'u_' + id, role: 'user', content: trimmed },
+        { id: assistantId, role: 'assistant', content: retrieve ? '正在检索本地文档…' : '' },
+      ]);
+      const updateAnswer = (patch: Partial<ChatTurn>) => {
+        setChatTurns(prev => prev.map(turn => turn.id === assistantId ? { ...turn, ...patch } : turn));
+      };
+      let answer = '';
+
       try {
+        let citations: RagSearchHit[] = [];
+        if (retrieve) {
+          const mode = embeddingInfo ? 'hybrid' : 'fulltext';
+          const result = await waitForRetrieval(client.searchIndex(trimmed, mode, 3), controller.signal);
+          citations = result?.hits ?? [];
+        }
+        controller.signal.throwIfAborted();
+        const contextBlock = citations.length
+          ? `以下是从本地知识库检索到的参考片段，请优先依据这些内容简洁作答：\n${citations
+              .map((c, i) => `[${i + 1}] (${c.title}) ${c.content}`).join('\n\n')}`
+          : '你是一个严谨的前端与 AI 工程助手，请用简洁清晰的中文回答。';
+        const messages = [
+          { role: 'system' as const, content: contextBlock },
+          ...completedChatHistory(chatTurns),
+          { role: 'user' as const, content: trimmed },
+        ];
+        const routeDecision = decideInferenceRoute({
+          policy: routePolicy,
+          messages,
+          capabilities,
+          localLlmReady: Boolean(llmReadyModel),
+          cloudConfigured: Boolean(cloudConfig.baseUrl && cloudConfig.apiKey),
+        });
+        const blocked = routeDecision.target === 'blocked';
+        updateAnswer({
+          content: blocked ? routeDecision.reason : '',
+          routeDecision, citations: citations.length ? citations : undefined,
+        });
+        if (blocked) return;
+
         const updateContent = (text: string) => {
-          setChatTurns((prev) =>
-            prev.map((turn) =>
-              turn.id === assistantId ? { ...turn, content: text } : turn
-            )
-          );
+          answer = text;
+          updateAnswer({ content: text });
         };
 
         const metrics =
@@ -344,20 +315,13 @@ export function useLocalAI() {
                 signal: controller.signal,
               });
 
-        setChatTurns((prev) =>
-          prev.map((turn) =>
-            turn.id === assistantId ? { ...turn, metrics } : turn
-          )
-        );
+        controller.signal.throwIfAborted();
+        updateAnswer({ metrics });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        setChatTurns((prev) =>
-          prev.map((turn) =>
-            turn.id === assistantId
-              ? { ...turn, content: `⚠️ 推理执行失败：${message}` }
-              : turn
-          )
-        );
+        updateAnswer({ content: controller.signal.aborted
+          ? [answer, '已中断'].filter(Boolean).join('\n\n')
+          : `⚠️ 推理执行失败：${message}` });
       } finally {
         setStreaming(false);
         abortRef.current = null;
@@ -378,6 +342,7 @@ export function useLocalAI() {
   return {
     capabilities,
     cacheStats,
+    cacheMessage,
     mirrorPreset,
     setMirrorPreset,
     customMirrorHost,
@@ -417,6 +382,7 @@ export function useLocalAI() {
     disposeEmbedding,
     indexDocuments,
     searchRag,
+    compareRetrieval,
     clearRag,
     initLlm,
     unloadLlm,

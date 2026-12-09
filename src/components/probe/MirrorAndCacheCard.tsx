@@ -89,17 +89,19 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
       {ai.embeddingProgress && (
         <div style={{ marginBottom: 12 }}>
           <div className="muted" style={{ marginBottom: 4 }}>
-            [{ai.embeddingProgress.status}] {ai.embeddingProgress.file ?? ''}{' '}
+            {ai.embeddingProgress.text ?? ai.embeddingProgress.status}{' '}
+            {ai.embeddingProgress.file ?? ''}{' '}
             {ai.embeddingProgress.progress !== undefined
               ? `(${ai.embeddingProgress.progress.toFixed(1)}%)`
               : ''}
+            {ai.embeddingProgress.loaded !== undefined && ` · ${formatBytes(ai.embeddingProgress.loaded)}`}
           </div>
-          <div className="progress-track">
+          {ai.embeddingProgress.progress !== undefined && <div className="progress-track">
             <div
               className="progress-fill"
-              style={{ width: `${ai.embeddingProgress.progress ?? 15}%` }}
+              style={{ width: `${ai.embeddingProgress.progress}%` }}
             />
-          </div>
+          </div>}
         </div>
       )}
 
@@ -123,6 +125,7 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
           {ai.embeddingError}
         </div>
       )}
+      {ai.embeddingInfo?.indexNotice && ai.ragStats.chunkCount === 0 && <p className="muted">{ai.embeddingInfo.indexNotice}</p>}
 
       <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '16px 0' }} />
 
@@ -132,12 +135,13 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
           <button className="btn" onClick={() => void ai.refreshCaches()}>
             刷新
           </button>
-          <button className="btn danger" onClick={() => void ai.clearCaches()}>
-            <Trash2 size={14} /> 清空缓存
+          <button className="btn danger" disabled={ai.embeddingLoading || ai.llmLoading} onClick={() => void ai.clearCaches()}>
+            <Trash2 size={14} /> 清理模型缓存
           </button>
         </div>
       </div>
 
+      {ai.cacheMessage && <p role="status" className="muted">{ai.cacheMessage}</p>}
       {ai.cacheStats ? (
         <div className="kv-list">
           <div className="kv-row">

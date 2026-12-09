@@ -64,12 +64,13 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
                 <div style={{ marginBottom: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   <span
                     className={`pill ${
-                      turn.routeDecision.target === 'local-webgpu' ? 'ok' : 'info'
+                    turn.routeDecision.target === 'blocked' ? 'warn' :
+                    turn.routeDecision.target === 'local-webgpu' ? 'ok' : 'info'
                     }`}
                   >
-                    {turn.routeDecision.target}
+                  {turn.routeDecision.target === 'blocked' ? '已拦截' : turn.routeDecision.target}
                   </span>
-                  <span className="muted">{turn.routeDecision.reason}</span>
+                {turn.routeDecision.target !== 'blocked' && <span className="muted">{turn.routeDecision.reason}</span>}
                 </div>
               )}
 

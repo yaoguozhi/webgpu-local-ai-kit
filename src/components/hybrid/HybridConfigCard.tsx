@@ -163,8 +163,7 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
           隐私触发器验证提示
         </div>
         <div className="muted">
-          输入中带 <code>[隐私]</code>、<code>[保密]</code>、手机号或 <code>sk-...</code>{' '}
-          密钥模式时，auto 策略会优先锁死在本地 WebGPU 执行。
+          当前问题、最近两轮已完成的问答或引用片段命中隐私规则时，只允许本地推理。云端模式将拦截请求。
         </div>
       </div>
     </section>

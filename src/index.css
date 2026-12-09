@@ -387,3 +387,13 @@ textarea:focus {
   font-family: var(--font-mono);
   margin-top: 2px;
 }
+
+.comparison {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+.comparison .form-group { margin-top: 14px; }
+.comparison ol { padding-inline-start: 22px; }
+.comparison li { margin-block: 6px; }
+.comparison summary { cursor: pointer; }

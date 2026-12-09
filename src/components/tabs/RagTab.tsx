@@ -3,6 +3,7 @@ import { FileText, Search, Upload } from 'lucide-react';
 import { SAMPLE_DOCS } from '../../data/sampleDocs';
 import type { LocalAIController } from '../../hooks/useLocalAI';
 import type { SearchMode } from '../../kit/types';
+import { RetrievalComparisonPanel } from './RetrievalComparisonPanel';
 
 interface RagTabProps {
   ai: LocalAIController;
@@ -42,8 +43,8 @@ export function RagTab({ ai }: RagTabProps) {
               <FileText size={14} />
               {ai.indexing ? '向量化中...' : `注入 ${SAMPLE_DOCS.length} 篇示例文档`}
             </button>
-            <button className="btn danger" onClick={() => void ai.clearRag()}>
-              清空索引
+            <button className="btn danger" disabled={ai.embeddingLoading || ai.indexing || !ai.ragStats.chunkCount} onClick={() => void ai.clearRag()}>
+              清空当前索引
             </button>
           </div>
         </div>
@@ -185,6 +186,7 @@ export function RagTab({ ai }: RagTabProps) {
           <p className="muted">暂无检索结果。请先入库示例文档后点击「检索」。</p>
         )}
       </section>
+      <RetrievalComparisonPanel key={JSON.stringify([ai.embeddingInfo, ai.ragStats])} ai={ai} />
     </div>
   );
 }

@@ -16,7 +16,7 @@
 - **国内免代理直连与本地缓存管理**：
   - **ONNX Runtime 本地同源托管**：通过 `scripts/copy-ort-wasm.mjs` 自动将 ONNX Runtime WebGPU/WASM 运行时复制到 `public/ort/`，彻底摆脱对 `cdn.jsdelivr.net` 的依赖；
   - **ModelScope 魔搭双引擎直连（默认）**：同时改写 Transformers.js 与 WebLLM (`mlc-ai/*`) 权重地址走魔搭国内 CDN，并为 WebLLM 算子 `.wasm` 提供 `ghfast.top` → `gh-proxy.com` → `raw.githubusercontent.com` 多级自动回退；
-  - 内置 CacheStorage & OPFS 空间观测与一键清理。
+  - 可查看 CacheStorage、OPFS 占用，并单独清理工作台支持的模型缓存文件。
 - **端云混合路由（Hybrid Router）**：支持 `auto` / `force-local` / `force-cloud` 三种策略；自动识别 `[隐私]`、`[保密]`、手机号或 `sk-...` 等敏感模式强制留存本地处理，内置免 Key 本地模拟云端 SSE 网关（`/api/mock-cloud/v1`）以及 DeepSeek / 通义千问快捷模板，实时统计 `TTFT` 与 `tokens/s`。
 - **显存生命周期管理**：支持显式调用 `disposeEmbedding()` 与 `unloadLocalLLM()` 释放 GPU/WASM 资源，降低多标签页 OOM 风险。
 
@@ -122,11 +122,12 @@ pnpm run preview
    * 下载源默认使用 **ModelScope 魔搭（国内直连）**，也可切换官方源或内部 OSS/CDN。
    * 选择轻量 Embedding 模型（如 `Xenova/bge-small-zh-v1.5` 或 `onnx-community/all-MiniLM-L6-v2-ONNX`）并加载，可在页面下方观察 CacheStorage 与 OPFS 占用情况。
 2. **2. 本地 RAG 混合检索实验室**
-   * 点击「注入 3 篇示例文档」或上传本地 `.md` / `.txt` 文件，Worker 会自动在后台分块、算向量并持久化到 IndexedDB。
+   * 点击「注入 15 篇示例文档」或上传本地 `.md` / `.txt` 文件。索引按模型、来源和修订版本存入 IndexedDB，切回模型可恢复对应索引。旧版快照缺少模型标识，需要重新导入原文。
+   * 导入示例后点击「运行对比」。每题的前三条结果中，只有同时匹配预期文档和原文片段才计为命中。可逐题查看三种模式的结果、耗时和总体命中率。
    * 切换 `Hybrid` / `Vector` / `Fulltext` 模式测试中英文检索召回质量与耗时（ms）。
 3. **3. 端侧生成与端云混合路由**
    * 从已过滤出的低显存 WebLLM 模型中选择一个加载（默认通过魔搭国内 CDN + GitHub WASM 加速源拉取并缓存到浏览器），同时可一键点击「填入本地模拟云端网关（免 Key 测分流）」或配置真实 DeepSeek / 通义千问 API Key。
-   * 在输入框中测试含 `[隐私]` 标记的提问与 `force-cloud` 云端分流提问，观察路由决策徽标、端云切换原因、引用片段以及 `TTFT` / `tokens/s` 实测数据。
+   * 路由检查当前问题、最近两轮成功完成的问答和知识库片段。命中敏感规则时只允许本地推理，本地模型缺失或选择强制云端时会显示拦截原因。已拦截、失败和中断的问答只保留在页面记录中。
 
 ---
 

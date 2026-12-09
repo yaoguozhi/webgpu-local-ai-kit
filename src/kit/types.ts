@@ -52,6 +52,7 @@ export interface EmbeddingInitConfig {
   modelId: string;
   device: 'auto' | 'webgpu' | 'wasm';
   remoteHost: string;
+  revision?: string;
   /** Path template appended to remoteHost, e.g. HF: '{model}/resolve/{revision}/' */
   remotePathTemplate?: string;
 }
@@ -61,6 +62,7 @@ export interface EmbeddingInitResult {
   activeDevice: 'webgpu' | 'wasm';
   dimension: number;
   loadTimeMs: number;
+  indexNotice?: string;
 }
 
 export interface RagDocumentInput {
@@ -78,6 +80,23 @@ export interface RagChunkRecord {
 }
 
 export type SearchMode = 'hybrid' | 'vector' | 'fulltext';
+
+export interface RetrievalCase {
+  question: string;
+  expectedDocId: string;
+  expectedText: string;
+}
+
+export interface RetrievalRun {
+  mode: SearchMode;
+  hits: RagSearchHit[];
+  searchMs: number;
+  matched: boolean;
+}
+
+export interface RetrievalComparison extends RetrievalCase {
+  runs: RetrievalRun[];
+}
 
 export interface RagSearchHit extends RagChunkRecord {
   score: number;
@@ -99,9 +118,11 @@ export interface CloudApiConfig {
 }
 
 export interface RouteDecision {
-  target: 'local-webgpu' | 'cloud-api';
+  target: 'local-webgpu' | 'cloud-api' | 'blocked';
   reason: string;
 }
+
+export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
 export interface GenerationMetrics {
   target: 'local-webgpu' | 'cloud-api';

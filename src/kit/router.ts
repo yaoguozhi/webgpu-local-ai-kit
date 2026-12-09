@@ -1,4 +1,6 @@
 import type {
+  ChatMessage,
+  ChatTurn,
   CloudApiConfig,
   GenerationMetrics,
   HardwareCapabilities,
@@ -17,14 +19,41 @@ export function containsSensitiveData(text: string): boolean {
   return SENSITIVE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+export function completedChatHistory(turns: ChatTurn[]): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  for (let i = turns.length - 1; i > 0 && messages.length < 4; i--) {
+    const answer = turns[i];
+    const question = turns[i - 1];
+    // Metrics are attached only after successful, uninterrupted generation.
+    if (answer.role === 'assistant' && answer.metrics && question.role === 'user') {
+      messages.unshift(
+        { role: 'user', content: question.content },
+        { role: 'assistant', content: answer.content }
+      );
+    }
+  }
+  return messages;
+}
+
 export function decideInferenceRoute(params: {
   policy: RoutePolicy;
-  prompt: string;
+  messages: ChatMessage[];
   capabilities: HardwareCapabilities | null;
   localLlmReady: boolean;
   cloudConfigured: boolean;
 }): RouteDecision {
-  const { policy, prompt, capabilities, localLlmReady, cloudConfigured } = params;
+  const { policy, messages, capabilities, localLlmReady, cloudConfigured } = params;
+  if (messages.some((message) => containsSensitiveData(message.content))) {
+    if (!localLlmReady || policy === 'force-cloud') {
+      return {
+        target: 'blocked',
+        reason: !localLlmReady
+          ? '问题、历史消息或引用片段含敏感信息。请加载本地模型后重试。'
+          : '当前请求含敏感信息。请切换到自动或本地模式后重试。',
+      };
+    }
+    return { target: 'local-webgpu', reason: '请求含敏感信息，使用本地模型。' };
+  }
 
   if (policy === 'force-local') {
     return {
@@ -41,13 +70,6 @@ export function decideInferenceRoute(params: {
   }
 
   // Auto hybrid routing
-  if (containsSensitiveData(prompt) && localLlmReady) {
-    return {
-      target: 'local-webgpu',
-      reason: '隐私规则触发：检测到潜在敏感信息，自动留存本地 WebGPU 处理',
-    };
-  }
-
   if (capabilities && !capabilities.webgpuSupported && cloudConfigured) {
     return {
       target: 'cloud-api',
@@ -55,7 +77,7 @@ export function decideInferenceRoute(params: {
     };
   }
 
-  if (localLlmReady && prompt.length <= 1600) {
+  if (localLlmReady && messages.reduce((length, message) => length + message.content.length, 0) <= 1600) {
     return {
       target: 'local-webgpu',
       reason: '端侧优先：本地 WebLLM 已就绪且输入适中，零后端成本执行',
@@ -79,11 +101,14 @@ export function decideInferenceRoute(params: {
 
 export async function streamCloudChatCompletion(params: {
   config: CloudApiConfig;
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  messages: ChatMessage[];
   onDelta: (fullText: string) => void;
   signal?: AbortSignal;
 }): Promise<GenerationMetrics> {
   const { config, messages, onDelta, signal } = params;
+  if (messages.some((message) => containsSensitiveData(message.content))) {
+    throw new Error('请求含敏感信息，已阻止云端发送。');
+  }
   const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const startedAt = performance.now();
   let ttftMs: number | null = null;

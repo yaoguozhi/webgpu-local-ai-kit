@@ -73,41 +73,30 @@ export async function inspectStorageCaches(): Promise<CacheStats> {
   return { opfsFiles, cacheNames, storageEstimate };
 }
 
-export async function clearModelCaches(): Promise<{
-  clearedCaches: number;
-  clearedOpfsEntries: number;
-}> {
-  let clearedCaches = 0;
-  let clearedOpfsEntries = 0;
-
-  if (typeof caches !== 'undefined') {
-    const keys = await caches.keys();
-    for (const key of keys) {
-      const ok = await caches.delete(key);
-      if (ok) clearedCaches += 1;
+export async function clearModelCaches(
+  embeddingIds: readonly string[],
+  llmModels: ReadonlyArray<{ model: string; model_lib: string }>
+): Promise<number> {
+  if (typeof caches === 'undefined') return 0;
+  const llmIds = llmModels.map(({ model }) =>
+    new URL(model).pathname.split('/resolve/')[0].replace(/^\/+|\/+$/g, '')
+  );
+  const libraryUrls = new Set(llmModels.flatMap(({ model_lib }) =>
+    [model_lib, `https://ghfast.top/${model_lib}`, `https://gh-proxy.com/${model_lib}`]
+  ));
+  const scopes = new Set(['transformers-cache', 'webllm/model', 'webllm/config', 'webllm/wasm']);
+  let removed = 0;
+  for (const name of await caches.keys()) {
+    if (!scopes.has(name)) continue;
+    const cache = await caches.open(name);
+    const ids = name === 'transformers-cache' ? embeddingIds : llmIds;
+    for (const request of await cache.keys()) {
+      const path = new URL(request.url).pathname;
+      const owned = name === 'webllm/wasm'
+        ? libraryUrls.has(request.url)
+        : ids.some(id => path.includes(`/${id}/resolve/`));
+      if (owned && await cache.delete(request)) removed++;
     }
   }
-
-  if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
-    try {
-      const root = await navigator.storage.getDirectory();
-      const iterable = root as unknown as {
-        entries: () => AsyncIterable<[string, FileSystemHandle]>;
-      };
-      if (typeof iterable.entries === 'function') {
-        const names: string[] = [];
-        for await (const [name] of iterable.entries()) {
-          names.push(name);
-        }
-        for (const name of names) {
-          await root.removeEntry(name, { recursive: true });
-          clearedOpfsEntries += 1;
-        }
-      }
-    } catch {
-      // Ignore OPFS cleanup failure
-    }
-  }
-
-  return { clearedCaches, clearedOpfsEntries };
+  return removed;
 }

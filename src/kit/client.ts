@@ -8,6 +8,7 @@ import {
   type ModelRecord,
 } from '@mlc-ai/web-llm';
 import type { AIWorkerApi } from './workers/ai.worker';
+import { resolveMirrorSource } from './mirror';
 import type {
   EmbeddingInitConfig,
   EmbeddingInitResult,
@@ -16,11 +17,12 @@ import type {
   RagDocumentInput,
   RagIndexStats,
   RagSearchHit,
+  RetrievalCase,
   SearchMode,
   WebLLMMirrorOptions,
 } from './types';
 
-function toModelScopeMlcUrl(hfUrl: string, baseHost = 'https://www.modelscope.cn'): string {
+function toModelScopeMlcUrl(hfUrl: string, baseHost: string): string {
   const cleanBase = baseHost.trim().replace(/\/+$/, '');
   const match = hfUrl.match(/^https:\/\/huggingface\.co\/([^/]+\/[^/]+?)(?:\/resolve\/[^/]+)?\/?$/);
   if (!match) {
@@ -35,22 +37,13 @@ function rewriteModelMirror(
   mirror: WebLLMMirrorOptions,
   wasmProxyPrefix: string | null
 ): AppConfig {
+  const source = resolveMirrorSource(mirror.preset, mirror.customHost);
   return {
     ...baseConfig,
     model_list: baseConfig.model_list.map((record) => {
-      let modelUrl = record.model;
-      if (mirror.preset === 'modelscope') {
-        modelUrl = toModelScopeMlcUrl(record.model, 'https://www.modelscope.cn');
-      } else if (mirror.preset === 'hf-mirror') {
-        modelUrl = record.model.replace(/^https:\/\/huggingface\.co/, 'https://hf-mirror.com');
-      } else if (mirror.preset === 'custom') {
-        const cleanCustom = (mirror.customHost ?? '').trim().replace(/\/+$/, '');
-        if (cleanCustom.includes('modelscope.cn')) {
-          modelUrl = toModelScopeMlcUrl(record.model, cleanCustom);
-        } else if (cleanCustom && cleanCustom !== 'https://huggingface.co') {
-          modelUrl = record.model.replace(/^https:\/\/huggingface\.co/, cleanCustom);
-        }
-      }
+      const modelUrl = source.revision === 'master'
+        ? toModelScopeMlcUrl(record.model, source.host)
+        : record.model.replace(/^https:\/\/huggingface\.co/, source.host);
 
       let modelLib = record.model_lib;
       if (wasmProxyPrefix && modelLib.startsWith('https://raw.githubusercontent.com/')) {
@@ -136,6 +129,10 @@ export class LocalAIClient {
 
   async getRagStats(): Promise<RagIndexStats> {
     return this.aiProxy.getStats();
+  }
+
+  compareRetrieval(cases: RetrievalCase[]) {
+    return this.aiProxy.compareRetrieval(cases);
   }
 
   async clearRagIndex(): Promise<RagIndexStats> {
