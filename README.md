@@ -48,13 +48,28 @@ webgpu-local-ai-kit/
 ├── vite.config.ts                  # ES Worker、COOP/COEP credentialless 与模拟云端 SSE 网关
 ├── scripts/
 │   └── copy-ort-wasm.mjs           # 自动拷贝 ONNX Runtime JSEP WASM 到 public/ort/
+├── sample-docs/                    # 15 篇示例研发知识库 Markdown 文档（自动扫描入库）
 ├── docs/
 │   └── benchmark-template.md       # 第 2 周封板压测与 ADR 架构决策记录模板
 └── src/
     ├── main.tsx
     ├── index.css                   # 深色工作台基础样式
-    ├── App.tsx                     # 三合一工作台 UI（探测 / Local RAG / 混合路由）
+    ├── App.tsx                     # 顶层工作台容器（仅负责 Tab 编排）
     ├── vite-env.d.ts
+    ├── data/
+    │   └── sampleDocs.ts           # 基于 import.meta.glob 动态扫描 sample-docs/
+    ├── components/
+    │   ├── WorkbenchHeader.tsx     # 顶部品牌栏、实时算力状态徽标与 Tab 导航
+    │   ├── probe/
+    │   │   ├── HardwareProbeCard.tsx
+    │   │   └── MirrorAndCacheCard.tsx
+    │   ├── hybrid/
+    │   │   ├── HybridConfigCard.tsx
+    │   │   └── HybridChatPanel.tsx
+    │   └── tabs/
+    │       ├── ProbeTab.tsx        # Tab 1：硬件探测与镜像 / 缓存底座
+    │       ├── RagTab.tsx          # Tab 2：本地 RAG 混合检索实验室
+    │       └── HybridTab.tsx       # Tab 3：端侧生成与端云混合路由
     ├── hooks/
     │   └── useLocalAI.ts           # 薄 React Hook 绑定层
     └── kit/                        # 框架无关 SDK 内核（可独立抽包复用）

@@ -424,3 +424,5 @@ export function useLocalAI() {
     abortGeneration,
   };
 }
+
+export type LocalAIController = ReturnType<typeof useLocalAI>;
