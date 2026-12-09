@@ -1,0 +1,128 @@
+export type ComputeTier =
+  | 'webgpu-fp16'
+  | 'webgpu-fp32'
+  | 'wasm-fallback'
+  | 'cloud-only';
+
+export interface AdapterInfoSummary {
+  vendor?: string;
+  architecture?: string;
+  device?: string;
+  description?: string;
+  isFallbackAdapter?: boolean;
+}
+
+export interface AdapterLimitsSummary {
+  maxBufferSizeMB?: number;
+  maxStorageBufferBindingSizeMB?: number;
+  maxComputeWorkgroupsPerDimension?: number;
+}
+
+export interface HardwareCapabilities {
+  webgpuSupported: boolean;
+  shaderF16Supported: boolean;
+  wasmSimdSupported: boolean;
+  crossOriginIsolated: boolean;
+  opfsSupported: boolean;
+  cacheApiSupported: boolean;
+  recommendedTier: ComputeTier;
+  adapterInfo: AdapterInfoSummary | null;
+  limits: AdapterLimitsSummary | null;
+  notes: string[];
+}
+
+export type MirrorPreset = 'modelscope' | 'hf-mirror' | 'huggingface' | 'custom';
+
+export interface WebLLMMirrorOptions {
+  preset: MirrorPreset;
+  customHost?: string;
+}
+
+export interface ModelDownloadProgress {
+  source: 'embedding' | 'llm';
+  status: string;
+  file?: string;
+  progress?: number;
+  loaded?: number;
+  total?: number;
+  text?: string;
+}
+
+export interface EmbeddingInitConfig {
+  modelId: string;
+  device: 'auto' | 'webgpu' | 'wasm';
+  remoteHost: string;
+  /** Path template appended to remoteHost, e.g. HF: '{model}/resolve/{revision}/' */
+  remotePathTemplate?: string;
+}
+
+export interface EmbeddingInitResult {
+  modelId: string;
+  activeDevice: 'webgpu' | 'wasm';
+  dimension: number;
+  loadTimeMs: number;
+}
+
+export interface RagDocumentInput {
+  id?: string;
+  title: string;
+  content: string;
+}
+
+export interface RagChunkRecord {
+  id: string;
+  docId: string;
+  title: string;
+  content: string;
+  chunkIndex: number;
+}
+
+export type SearchMode = 'hybrid' | 'vector' | 'fulltext';
+
+export interface RagSearchHit extends RagChunkRecord {
+  score: number;
+}
+
+export interface RagIndexStats {
+  docCount: number;
+  chunkCount: number;
+  dimension: number | null;
+  lastEmbedMs: number | null;
+}
+
+export type RoutePolicy = 'auto' | 'force-local' | 'force-cloud';
+
+export interface CloudApiConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface RouteDecision {
+  target: 'local-webgpu' | 'cloud-api';
+  reason: string;
+}
+
+export interface GenerationMetrics {
+  target: 'local-webgpu' | 'cloud-api';
+  model: string;
+  ttftMs: number | null;
+  totalMs: number;
+  outputChars: number;
+  tokensPerSec: number | null;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  routeDecision?: RouteDecision;
+  metrics?: GenerationMetrics;
+  citations?: RagSearchHit[];
+}
+
+export interface CacheStats {
+  opfsFiles: Array<{ name: string; sizeBytes: number }>;
+  cacheNames: Array<{ name: string; entriesCount: number }>;
+  storageEstimate: { usageMB: number; quotaMB: number } | null;
+}

@@ -1,0 +1,426 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LocalAIClient, getLightweightWebLLMModels } from '../kit/client';
+import { probeHardwareCapabilities } from '../kit/gpuProbe';
+import { clearModelCaches, inspectStorageCaches } from '../kit/modelCache';
+import { decideInferenceRoute, streamCloudChatCompletion } from '../kit/router';
+import type {
+  CacheStats,
+  ChatTurn,
+  CloudApiConfig,
+  EmbeddingInitResult,
+  HardwareCapabilities,
+  MirrorPreset,
+  ModelDownloadProgress,
+  RagDocumentInput,
+  RagIndexStats,
+  RagSearchHit,
+  RoutePolicy,
+  SearchMode,
+} from '../kit/types';
+
+export const EMBEDDING_PRESETS = [
+  {
+    id: 'Xenova/bge-small-zh-v1.5',
+    label: 'bge-small-zh-v1.5（中文优先 · 轻量推荐）',
+  },
+  {
+    id: 'onnx-community/all-MiniLM-L6-v2-ONNX',
+    label: 'all-MiniLM-L6-v2-ONNX（英文通用 · ~23MB）',
+  },
+  {
+    id: 'Xenova/bge-small-en-v1.5',
+    label: 'bge-small-en-v1.5（英文高精）',
+  },
+] as const;
+
+export interface MirrorSource {
+  /** Host for Transformers.js model files */
+  host: string;
+  /** Transformers.js path template */
+  pathTemplate: string;
+  /** HF-compatible host for WebLLM (null = keep WebLLM default huggingface.co) */
+  webllmHost: string | null;
+}
+
+export function resolveMirrorSource(preset: MirrorPreset, customUrl: string): MirrorSource {
+  switch (preset) {
+    case 'modelscope':
+      // ModelScope mirrors most Xenova/onnx-community repos with CORS enabled,
+      // but uses a different URL layout and the `master` branch.
+      return {
+        host: 'https://www.modelscope.cn',
+        pathTemplate: 'models/{model}/resolve/master/',
+        webllmHost: null,
+      };
+    case 'hf-mirror':
+      return {
+        host: 'https://hf-mirror.com',
+        pathTemplate: '{model}/resolve/{revision}/',
+        webllmHost: 'https://hf-mirror.com',
+      };
+    case 'huggingface':
+      return {
+        host: 'https://huggingface.co',
+        pathTemplate: '{model}/resolve/{revision}/',
+        webllmHost: 'https://huggingface.co',
+      };
+    default: {
+      const host = customUrl.trim() || 'https://www.modelscope.cn';
+      return { host, pathTemplate: '{model}/resolve/{revision}/', webllmHost: host };
+    }
+  }
+}
+
+export function useLocalAI() {
+  const clientRef = useRef<LocalAIClient | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  if (!clientRef.current) {
+    clientRef.current = new LocalAIClient();
+  }
+
+  const webllmModels = useMemo(() => getLightweightWebLLMModels(), []);
+
+  const [capabilities, setCapabilities] = useState<HardwareCapabilities | null>(null);
+  const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
+
+  const [mirrorPreset, setMirrorPreset] = useState<MirrorPreset>('modelscope');
+  const [customMirrorHost, setCustomMirrorHost] = useState<string>('https://cdn.your-company.com/hf-models');
+  const mirrorSource = resolveMirrorSource(mirrorPreset, customMirrorHost);
+  const remoteHost = mirrorSource.host;
+
+  const [embeddingModelId, setEmbeddingModelId] = useState<string>(EMBEDDING_PRESETS[0].id);
+  const [embeddingDevice, setEmbeddingDevice] = useState<'auto' | 'webgpu' | 'wasm'>('auto');
+  const [embeddingLoading, setEmbeddingLoading] = useState(false);
+  const [embeddingInfo, setEmbeddingInfo] = useState<EmbeddingInitResult | null>(null);
+  const [embeddingProgress, setEmbeddingProgress] = useState<ModelDownloadProgress | null>(null);
+  const [embeddingError, setEmbeddingError] = useState<string | null>(null);
+
+  const [ragStats, setRagStats] = useState<RagIndexStats>({
+    docCount: 0,
+    chunkCount: 0,
+    dimension: null,
+    lastEmbedMs: null,
+  });
+  const [indexing, setIndexing] = useState(false);
+  const [searchHits, setSearchHits] = useState<RagSearchHit[]>([]);
+  const [lastSearchMs, setLastSearchMs] = useState<number | null>(null);
+  const [ragError, setRagError] = useState<string | null>(null);
+
+  const [llmModelId, setLlmModelId] = useState<string>(
+    webllmModels[0]?.model_id ?? 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC'
+  );
+  const [llmLoading, setLlmLoading] = useState(false);
+  const [llmReadyModel, setLlmReadyModel] = useState<string | null>(null);
+  const [llmProgress, setLlmProgress] = useState<ModelDownloadProgress | null>(null);
+  const [llmError, setLlmError] = useState<string | null>(null);
+
+  const [routePolicy, setRoutePolicy] = useState<RoutePolicy>('auto');
+  const [cloudConfig, setCloudConfig] = useState<CloudApiConfig>({
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+  });
+  const [chatTurns, setChatTurns] = useState<ChatTurn[]>([]);
+  const [streaming, setStreaming] = useState(false);
+
+  const refreshProbe = useCallback(async () => {
+    const caps = await probeHardwareCapabilities();
+    setCapabilities(caps);
+    return caps;
+  }, []);
+
+  const refreshCaches = useCallback(async () => {
+    const stats = await inspectStorageCaches();
+    setCacheStats(stats);
+    return stats;
+  }, []);
+
+  useEffect(() => {
+    void refreshProbe();
+    void refreshCaches();
+    return () => {
+      abortRef.current?.abort();
+      clientRef.current?.dispose();
+      clientRef.current = null;
+    };
+  }, [refreshProbe, refreshCaches]);
+
+  const clearCaches = useCallback(async () => {
+    const res = await clearModelCaches();
+    await refreshCaches();
+    return res;
+  }, [refreshCaches]);
+
+  const initEmbedding = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    setEmbeddingLoading(true);
+    setEmbeddingError(null);
+    try {
+      const result = await client.initEmbedding(
+        {
+          modelId: embeddingModelId,
+          device: embeddingDevice,
+          remoteHost: mirrorSource.host,
+          remotePathTemplate: mirrorSource.pathTemplate,
+        },
+        (progress) => setEmbeddingProgress(progress)
+      );
+      setEmbeddingInfo(result);
+      const stats = await client.getRagStats();
+      setRagStats(stats);
+      await refreshCaches();
+    } catch (err) {
+      setEmbeddingError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEmbeddingLoading(false);
+    }
+  }, [embeddingModelId, embeddingDevice, mirrorSource.host, mirrorSource.pathTemplate, refreshCaches]);
+
+  const disposeEmbedding = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    await client.disposeEmbedding();
+    setEmbeddingInfo(null);
+    setEmbeddingProgress(null);
+  }, []);
+
+  const indexDocuments = useCallback(async (docs: RagDocumentInput[]) => {
+    const client = clientRef.current;
+    if (!client) return;
+    setIndexing(true);
+    setRagError(null);
+    try {
+      const stats = await client.indexDocuments(docs);
+      setRagStats(stats);
+    } catch (err) {
+      setRagError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIndexing(false);
+    }
+  }, []);
+
+  const searchRag = useCallback(async (query: string, mode: SearchMode) => {
+    const client = clientRef.current;
+    if (!client) return;
+    setRagError(null);
+    try {
+      const { hits, searchMs } = await client.searchIndex(query, mode, 5);
+      setSearchHits(hits);
+      setLastSearchMs(searchMs);
+    } catch (err) {
+      setRagError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const clearRag = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    const stats = await client.clearRagIndex();
+    setRagStats(stats);
+    setSearchHits([]);
+    setLastSearchMs(null);
+  }, []);
+
+  const initLlm = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    setLlmLoading(true);
+    setLlmError(null);
+    try {
+      await client.initLocalLLM(
+        llmModelId,
+        { preset: mirrorPreset, customHost: customMirrorHost },
+        (progress) => setLlmProgress(progress)
+      );
+      setLlmReadyModel(llmModelId);
+      await refreshCaches();
+    } catch (err) {
+      setLlmError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLlmLoading(false);
+    }
+  }, [llmModelId, mirrorPreset, customMirrorHost, refreshCaches]);
+
+  const unloadLlm = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    await client.unloadLocalLLM();
+    setLlmReadyModel(null);
+    setLlmProgress(null);
+  }, []);
+
+  const abortGeneration = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+
+  const sendMessage = useCallback(
+    async (prompt: string, useRagContext: boolean) => {
+      const client = clientRef.current;
+      const trimmed = prompt.trim();
+      if (!client || !trimmed || streaming) return;
+
+      const userTurn: ChatTurn = {
+        id: `u_${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+      };
+      const assistantId = `a_${Date.now()}`;
+
+      let citations: RagSearchHit[] = [];
+      if (useRagContext && ragStats.chunkCount > 0) {
+        try {
+          const mode: SearchMode = embeddingInfo ? 'hybrid' : 'fulltext';
+          const res = await client.searchIndex(trimmed, mode, 3);
+          citations = res.hits;
+        } catch {
+          citations = [];
+        }
+      }
+
+      const routeDecision = decideInferenceRoute({
+        policy: routePolicy,
+        prompt: trimmed,
+        capabilities,
+        localLlmReady: Boolean(llmReadyModel),
+        cloudConfigured: Boolean(cloudConfig.baseUrl && cloudConfig.apiKey),
+      });
+
+      setChatTurns((prev) => [
+        ...prev,
+        userTurn,
+        {
+          id: assistantId,
+          role: 'assistant',
+          content: '',
+          routeDecision,
+          citations: citations.length > 0 ? citations : undefined,
+        },
+      ]);
+
+      const contextBlock =
+        citations.length > 0
+          ? `以下是从本地知识库检索到的参考片段，请优先依据这些内容简洁作答：\n${citations
+              .map((c, i) => `[${i + 1}] (${c.title}) ${c.content}`)
+              .join('\n\n')}`
+          : '你是一个严谨的前端与 AI 工程助手，请用简洁清晰的中文回答。';
+
+      const historyMessages = chatTurns.slice(-4).map((t) => ({
+        role: t.role,
+        content: t.content,
+      }));
+
+      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+        { role: 'system', content: contextBlock },
+        ...historyMessages,
+        { role: 'user', content: trimmed },
+      ];
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setStreaming(true);
+
+      try {
+        const updateContent = (text: string) => {
+          setChatTurns((prev) =>
+            prev.map((turn) =>
+              turn.id === assistantId ? { ...turn, content: text } : turn
+            )
+          );
+        };
+
+        const metrics =
+          routeDecision.target === 'cloud-api'
+            ? await streamCloudChatCompletion({
+                config: cloudConfig,
+                messages,
+                onDelta: updateContent,
+                signal: controller.signal,
+              })
+            : await client.streamLocalChat({
+                messages,
+                onDelta: updateContent,
+                signal: controller.signal,
+              });
+
+        setChatTurns((prev) =>
+          prev.map((turn) =>
+            turn.id === assistantId ? { ...turn, metrics } : turn
+          )
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setChatTurns((prev) =>
+          prev.map((turn) =>
+            turn.id === assistantId
+              ? { ...turn, content: `⚠️ 推理执行失败：${message}` }
+              : turn
+          )
+        );
+      } finally {
+        setStreaming(false);
+        abortRef.current = null;
+      }
+    },
+    [
+      streaming,
+      ragStats.chunkCount,
+      embeddingInfo,
+      routePolicy,
+      capabilities,
+      llmReadyModel,
+      cloudConfig,
+      chatTurns,
+    ]
+  );
+
+  return {
+    capabilities,
+    cacheStats,
+    mirrorPreset,
+    setMirrorPreset,
+    customMirrorHost,
+    setCustomMirrorHost,
+    remoteHost,
+    embeddingModelId,
+    setEmbeddingModelId,
+    embeddingDevice,
+    setEmbeddingDevice,
+    embeddingLoading,
+    embeddingInfo,
+    embeddingProgress,
+    embeddingError,
+    ragStats,
+    indexing,
+    searchHits,
+    lastSearchMs,
+    ragError,
+    webllmModels,
+    llmModelId,
+    setLlmModelId,
+    llmLoading,
+    llmReadyModel,
+    llmProgress,
+    llmError,
+    routePolicy,
+    setRoutePolicy,
+    cloudConfig,
+    setCloudConfig,
+    chatTurns,
+    setChatTurns,
+    streaming,
+    refreshProbe,
+    refreshCaches,
+    clearCaches,
+    initEmbedding,
+    disposeEmbedding,
+    indexDocuments,
+    searchRag,
+    clearRag,
+    initLlm,
+    unloadLlm,
+    sendMessage,
+    abortGeneration,
+  };
+}
