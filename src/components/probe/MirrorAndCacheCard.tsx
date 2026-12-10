@@ -15,8 +15,11 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
       </div>
 
       <div className="form-group">
-        <label className="form-label">模型权重下载源（国内推荐 ModelScope 或自建 OSS）</label>
+        <label className="form-label" htmlFor="mirror-select">
+          模型权重下载源（国内推荐 ModelScope 或自建 OSS）
+        </label>
         <select
+          id="mirror-select"
           value={ai.mirrorPreset}
           onChange={(e) => ai.setMirrorPreset(e.target.value as MirrorPreset)}
         >
@@ -31,8 +34,11 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
 
       {ai.mirrorPreset === 'custom' && (
         <div className="form-group">
-          <label className="form-label">自定义镜像基地址</label>
+          <label className="form-label" htmlFor="custom-mirror-input">
+            自定义镜像基地址
+          </label>
           <input
+            id="custom-mirror-input"
             type="url"
             value={ai.customMirrorHost}
             onChange={(e) => ai.setCustomMirrorHost(e.target.value)}
@@ -42,8 +48,11 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
       )}
 
       <div className="form-group">
-        <label className="form-label">Embedding 轻量模型</label>
+        <label className="form-label" htmlFor="embedding-model-select">
+          Embedding 轻量模型
+        </label>
         <select
+          id="embedding-model-select"
           value={ai.embeddingModelId}
           onChange={(e) => ai.setEmbeddingModelId(e.target.value)}
         >
@@ -56,8 +65,11 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
       </div>
 
       <div className="form-group">
-        <label className="form-label">执行后端策略</label>
+        <label className="form-label" htmlFor="embedding-device-select">
+          执行后端策略
+        </label>
         <select
+          id="embedding-device-select"
           value={ai.embeddingDevice}
           onChange={(e) =>
             ai.setEmbeddingDevice(e.target.value as 'auto' | 'webgpu' | 'wasm')
@@ -69,15 +81,17 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
         </select>
       </div>
 
-      <div className="btn-row" style={{ marginBottom: 12 }}>
+      <div className="btn-row" style={{ marginBottom: 14 }}>
         <button
+          type="button"
           className="btn primary"
           disabled={ai.embeddingLoading}
           onClick={() => void ai.initEmbedding()}
         >
-          {ai.embeddingLoading ? '正在加载模型...' : '加载 Embedding 模型'}
+          {ai.embeddingLoading ? '正在加载模型…' : '加载 Embedding 模型'}
         </button>
         <button
+          type="button"
           className="btn danger"
           disabled={!ai.embeddingInfo}
           onClick={() => void ai.disposeEmbedding()}
@@ -87,21 +101,29 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
       </div>
 
       {ai.embeddingProgress && (
-        <div style={{ marginBottom: 12 }}>
-          <div className="muted" style={{ marginBottom: 4 }}>
-            {ai.embeddingProgress.text ?? ai.embeddingProgress.status}{' '}
-            {ai.embeddingProgress.file ?? ''}{' '}
-            {ai.embeddingProgress.progress !== undefined
-              ? `(${ai.embeddingProgress.progress.toFixed(1)}%)`
-              : ''}
-            {ai.embeddingProgress.loaded !== undefined && ` · ${formatBytes(ai.embeddingProgress.loaded)}`}
+        <div className="progress-block">
+          <div className="progress-meta">
+            <span>
+              {ai.embeddingProgress.text ?? ai.embeddingProgress.status}{' '}
+              {ai.embeddingProgress.file ? `· ${ai.embeddingProgress.file}` : ''}
+            </span>
+            <span className="mono">
+              {ai.embeddingProgress.progress !== undefined
+                ? `${ai.embeddingProgress.progress.toFixed(1)}%`
+                : ''}
+              {ai.embeddingProgress.loaded !== undefined
+                ? ` · ${formatBytes(ai.embeddingProgress.loaded)}`
+                : ''}
+            </span>
           </div>
-          {ai.embeddingProgress.progress !== undefined && <div className="progress-track">
-            <div
-              className="progress-fill"
-              style={{ width: `${ai.embeddingProgress.progress}%` }}
-            />
-          </div>}
+          {ai.embeddingProgress.progress !== undefined && (
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${ai.embeddingProgress.progress}%` }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -109,7 +131,7 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
         <div className="kv-list" style={{ marginBottom: 12 }}>
           <div className="kv-row">
             <span className="kv-key">实际激活后端</span>
-            <span className="kv-val">{ai.embeddingInfo.activeDevice}</span>
+            <span className="state-tag ok">{ai.embeddingInfo.activeDevice}</span>
           </div>
           <div className="kv-row">
             <span className="kv-key">向量维度 / 初始化耗时</span>
@@ -121,27 +143,40 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
       )}
 
       {ai.embeddingError && (
-        <div className="pill err" style={{ borderRadius: 8, padding: '8px 10px' }}>
+        <div className="callout err" role="alert">
           {ai.embeddingError}
         </div>
       )}
-      {ai.embeddingInfo?.indexNotice && ai.ragStats.chunkCount === 0 && <p className="muted">{ai.embeddingInfo.indexNotice}</p>}
 
-      <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '16px 0' }} />
+      {ai.embeddingInfo?.indexNotice && ai.ragStats.chunkCount === 0 && (
+        <div className="callout info">{ai.embeddingInfo.indexNotice}</div>
+      )}
 
-      <div className="card-title">
+      <hr className="section-divider" />
+
+      <div className="card-subtitle">
         <span>Cache API & OPFS 本地模型缓存</span>
         <div className="btn-row">
-          <button className="btn" onClick={() => void ai.refreshCaches()}>
+          <button type="button" className="btn btn-sm" onClick={() => void ai.refreshCaches()}>
             刷新
           </button>
-          <button className="btn danger" disabled={ai.embeddingLoading || ai.llmLoading} onClick={() => void ai.clearCaches()}>
-            <Trash2 size={14} /> 清理模型缓存
+          <button
+            type="button"
+            className="btn btn-sm danger"
+            disabled={ai.embeddingLoading || ai.llmLoading}
+            onClick={() => void ai.clearCaches()}
+          >
+            <Trash2 size={13} /> 清理模型缓存
           </button>
         </div>
       </div>
 
-      {ai.cacheMessage && <p role="status" className="muted">{ai.cacheMessage}</p>}
+      {ai.cacheMessage && (
+        <div role="status" className="callout info">
+          {ai.cacheMessage}
+        </div>
+      )}
+
       {ai.cacheStats ? (
         <div className="kv-list">
           <div className="kv-row">
@@ -154,17 +189,23 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
           </div>
           <div className="kv-row">
             <span className="kv-key">CacheStorage 命名空间</span>
-            <span className="kv-val">
-              {ai.cacheStats.cacheNames.length > 0
-                ? ai.cacheStats.cacheNames.map((c) => `${c.name}(${c.entriesCount})`).join(', ')
-                : '空'}
-            </span>
+            <div className="tag-list">
+              {ai.cacheStats.cacheNames.length > 0 ? (
+                ai.cacheStats.cacheNames.map((c) => (
+                  <span key={c.name} className="code-tag">
+                    {c.name} ({c.entriesCount})
+                  </span>
+                ))
+              ) : (
+                <span className="muted">空</span>
+              )}
+            </div>
           </div>
           <div className="kv-row">
-            <span className="kv-key">OPFS 文件数</span>
+            <span className="kv-key">OPFS 沙箱文件</span>
             <span className="kv-val">
               {ai.cacheStats.opfsFiles.length > 0
-                ? `${ai.cacheStats.opfsFiles.length} 个（合计 ${formatBytes(
+                ? `${ai.cacheStats.opfsFiles.length} 个（${formatBytes(
                     ai.cacheStats.opfsFiles.reduce((acc, f) => acc + f.sizeBytes, 0)
                   )}）`
                 : '空'}
@@ -172,7 +213,7 @@ export function MirrorAndCacheCard({ ai }: MirrorAndCacheCardProps) {
           </div>
         </div>
       ) : (
-        <p className="muted">读取缓存中...</p>
+        <p className="muted">读取缓存中…</p>
       )}
     </section>
   );

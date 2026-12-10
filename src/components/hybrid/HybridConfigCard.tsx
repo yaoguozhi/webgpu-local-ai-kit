@@ -14,14 +14,15 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
       </div>
 
       <div className="form-group">
-        <label className="form-label">
-          本地 WebLLM 模型（已自动过滤出低显存轻量模型，权重源：
+        <label className="form-label" htmlFor="webllm-model-select">
+          本地 WebLLM 模型（权重源：
           {ai.mirrorPreset === 'modelscope'
-            ? 'ModelScope 魔搭国内直连 + GitHub WASM 加速'
+            ? 'ModelScope 国内直连 + GitHub WASM 加速'
             : ai.remoteHost}
           ）
         </label>
         <select
+          id="webllm-model-select"
           value={ai.llmModelId}
           onChange={(e) => ai.setLlmModelId(e.target.value)}
         >
@@ -33,15 +34,17 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
         </select>
       </div>
 
-      <div className="btn-row" style={{ marginBottom: 12 }}>
+      <div className="btn-row" style={{ marginBottom: 14 }}>
         <button
+          type="button"
           className="btn primary"
           disabled={ai.llmLoading}
           onClick={() => void ai.initLlm()}
         >
-          {ai.llmLoading ? '正在加载 WebLLM...' : '加载本地 WebLLM 模型'}
+          {ai.llmLoading ? '正在加载 WebLLM…' : '加载本地 WebLLM 模型'}
         </button>
         <button
+          type="button"
           className="btn danger"
           disabled={!ai.llmReadyModel}
           onClick={() => void ai.unloadLlm()}
@@ -51,9 +54,10 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
       </div>
 
       {ai.llmProgress && (
-        <div style={{ marginBottom: 12 }}>
-          <div className="muted" style={{ marginBottom: 4 }}>
-            {ai.llmProgress.text ?? `${ai.llmProgress.progress ?? 0}%`}
+        <div className="progress-block">
+          <div className="progress-meta">
+            <span>{ai.llmProgress.text ?? '正在初始化本地模型…'}</span>
+            <span className="mono">{ai.llmProgress.progress ?? 0}%</span>
           </div>
           <div className="progress-track">
             <div
@@ -65,37 +69,36 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
       )}
 
       {ai.llmError && (
-        <div
-          className="pill err"
-          style={{ marginBottom: 12, borderRadius: 8, padding: '8px 10px' }}
-        >
+        <div className="callout err" role="alert">
           {ai.llmError}
         </div>
       )}
 
-      <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '14px 0' }} />
+      <hr className="section-divider" />
 
       <div className="form-group">
-        <label className="form-label">混合推理路由策略（Hybrid Router）</label>
+        <label className="form-label" htmlFor="route-policy-select">
+          混合推理路由策略（Hybrid Router）
+        </label>
         <select
+          id="route-policy-select"
           value={ai.routePolicy}
           onChange={(e) => ai.setRoutePolicy(e.target.value as RoutePolicy)}
         >
           <option value="auto">
-            auto（含 [隐私]/密钥/手机号自动留本地，不支持 WebGPU 或未加载本地模型自动走云端）
+            auto（敏感信息自动留本地，无显卡或未加载本地模型自动分流云端）
           </option>
-          <option value="force-local">force-local（强制本地 WebGPU）</option>
+          <option value="force-local">force-local（强制本地 WebGPU 推理）</option>
           <option value="force-cloud">force-cloud（强制云端 OpenAI 兼容接口）</option>
         </select>
       </div>
 
       <div className="form-group">
-        <label className="form-label">云端兜底 API（OpenAI 兼容格式，可选）</label>
-        <div className="btn-row" style={{ marginBottom: 6 }}>
+        <div className="form-label">云端兜底 API（OpenAI 兼容格式，可选快捷填充）</div>
+        <div className="chip-row" style={{ marginBottom: 4 }}>
           <button
             type="button"
-            className="btn"
-            style={{ padding: '4px 9px', fontSize: 12 }}
+            className="chip-btn"
             onClick={() =>
               ai.setCloudConfig({
                 baseUrl: `${window.location.origin}/api/mock-cloud/v1`,
@@ -104,12 +107,11 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
               })
             }
           >
-            填入本地模拟云端网关（免 Key 测分流）
+            本地模拟网关（免 Key 测分流）
           </button>
           <button
             type="button"
-            className="btn"
-            style={{ padding: '4px 9px', fontSize: 12 }}
+            className="chip-btn"
             onClick={() =>
               ai.setCloudConfig({
                 ...ai.cloudConfig,
@@ -122,8 +124,7 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
           </button>
           <button
             type="button"
-            className="btn"
-            style={{ padding: '4px 9px', fontSize: 12 }}
+            className="chip-btn"
             onClick={() =>
               ai.setCloudConfig({
                 ...ai.cloudConfig,
@@ -135,35 +136,40 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
             通义千问模板
           </button>
         </div>
-        <input
-          type="text"
-          value={ai.cloudConfig.baseUrl}
-          onChange={(e) => ai.setCloudConfig({ ...ai.cloudConfig, baseUrl: e.target.value })}
-          placeholder="https://api.deepseek.com/v1"
-          style={{ marginBottom: 6 }}
-        />
-        <input
-          type="text"
-          value={ai.cloudConfig.model}
-          onChange={(e) => ai.setCloudConfig({ ...ai.cloudConfig, model: e.target.value })}
-          placeholder="模型名，如 deepseek-chat / qwen-plus"
-          style={{ marginBottom: 6 }}
-        />
-        <input
-          type="password"
-          value={ai.cloudConfig.apiKey}
-          onChange={(e) => ai.setCloudConfig({ ...ai.cloudConfig, apiKey: e.target.value })}
-          placeholder="API Key（仅保存在当前内存会话中）"
-        />
+
+        <div className="input-stack">
+          <input
+            aria-label="云端接口 Base URL"
+            type="text"
+            value={ai.cloudConfig.baseUrl}
+            onChange={(e) => ai.setCloudConfig({ ...ai.cloudConfig, baseUrl: e.target.value })}
+            placeholder="https://api.deepseek.com/v1"
+          />
+          <input
+            aria-label="云端模型名称"
+            type="text"
+            value={ai.cloudConfig.model}
+            onChange={(e) => ai.setCloudConfig({ ...ai.cloudConfig, model: e.target.value })}
+            placeholder="模型名，如 deepseek-chat / qwen-plus"
+          />
+          <input
+            aria-label="云端 API Key"
+            type="password"
+            value={ai.cloudConfig.apiKey}
+            onChange={(e) => ai.setCloudConfig({ ...ai.cloudConfig, apiKey: e.target.value })}
+            placeholder="API Key（仅保存在当前内存会话中）"
+          />
+        </div>
       </div>
 
-      <div className="hit-card">
-        <div className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      <div className="callout">
+        <div className="callout-title">
           <ShieldCheck size={14} color="#10b981" />
-          隐私触发器验证提示
+          隐私触发与防泄漏保护
         </div>
         <div className="muted">
-          当前问题、最近两轮已完成的问答或引用片段命中隐私规则时，只允许本地推理。云端模式将拦截请求。
+          当前问题、最近两轮已完成问答或召回片段含 <code>[隐私]</code>、<code>[保密]</code>、手机号或{' '}
+          <code>sk-...</code> 密钥时，只允许本地推理；强制云端或本地未加载时将直接拦截请求。
         </div>
       </div>
     </section>

@@ -1,4 +1,4 @@
-import { Activity, Cpu, Database, HardDrive, MessageSquare } from 'lucide-react';
+import { Cpu, Database, HardDrive, MessageSquare } from 'lucide-react';
 import type { LocalAIController } from '../hooks/useLocalAI';
 
 export type ActiveTab = 'probe' | 'rag' | 'hybrid';
@@ -21,56 +21,70 @@ export function WorkbenchHeader({ ai, activeTab, onTabChange }: WorkbenchHeaderP
   return (
     <>
       <header className="app-header">
-        <div>
-          <h1 className="brand-title">
-            <Cpu size={22} color="#3b82f6" />
-            WebGPU Local AI Kit
-          </h1>
-          <p className="brand-sub">
-            浏览器端侧智能技术储备台 · React + TypeScript + Web Worker + Transformers.js + Orama + WebLLM
-          </p>
+        <div className="brand-group">
+          <div className="brand-mark" aria-hidden="true">
+            <Cpu size={20} />
+          </div>
+          <div>
+            <h1 className="brand-title">WebGPU Local AI Kit</h1>
+            <p className="brand-sub">
+              浏览器端侧智能与混合推理工作台 · Transformers.js · Orama · WebLLM
+            </p>
+          </div>
         </div>
 
-        <div className="status-pills">
+        <div className="status-pills" aria-label="引擎实时状态">
           <span className={tierPillClass}>
-            <Activity size={13} />
-            推荐算力层：{ai.capabilities?.recommendedTier ?? '探测中...'}
+            <span className="status-dot" />
+            算力层：{ai.capabilities?.recommendedTier ?? '探测中...'}
           </span>
-          <span className={ai.embeddingInfo ? 'pill ok' : 'pill'}>
+          <span className={ai.embeddingInfo ? 'pill ok' : ai.embeddingLoading ? 'pill info' : 'pill'}>
+            <span className="status-dot" />
             Embedding：
             {ai.embeddingInfo
-              ? `${ai.embeddingInfo.activeDevice} (${ai.embeddingInfo.dimension}d)`
-              : '未加载'}
+              ? `${ai.embeddingInfo.activeDevice} · ${ai.embeddingInfo.dimension}d`
+              : ai.embeddingLoading
+                ? '加载中…'
+                : '未加载'}
           </span>
-          <span className={ai.llmReadyModel ? 'pill ok' : 'pill'}>
-            WebLLM：{ai.llmReadyModel ? '已就绪' : '未加载'}
+          <span className={ai.llmReadyModel ? 'pill ok' : ai.llmLoading ? 'pill info' : 'pill'}>
+            <span className="status-dot" />
+            WebLLM：{ai.llmReadyModel ? '已就绪' : ai.llmLoading ? '加载中…' : '未加载'}
           </span>
         </div>
       </header>
 
-      <nav className="tabs">
-        <button
-          className={`tab-btn ${activeTab === 'probe' ? 'active' : ''}`}
-          onClick={() => onTabChange('probe')}
-        >
-          <HardDrive size={15} />
-          1. 硬件探测与镜像 / 缓存底座
-        </button>
-        <button
-          className={`tab-btn ${activeTab === 'rag' ? 'active' : ''}`}
-          onClick={() => onTabChange('rag')}
-        >
-          <Database size={15} />
-          2. 本地 RAG 混合检索实验室
-        </button>
-        <button
-          className={`tab-btn ${activeTab === 'hybrid' ? 'active' : ''}`}
-          onClick={() => onTabChange('hybrid')}
-        >
-          <MessageSquare size={15} />
-          3. 端侧生成与端云混合路由
-        </button>
-      </nav>
+      <div className="tabs-bar">
+        <nav className="tabs" aria-label="工作台流程阶段">
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'probe' ? 'active' : ''}`}
+            onClick={() => onTabChange('probe')}
+          >
+            <span className="step-badge">1</span>
+            <HardDrive size={14} />
+            硬件探测与模型底座
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'rag' ? 'active' : ''}`}
+            onClick={() => onTabChange('rag')}
+          >
+            <span className="step-badge">2</span>
+            <Database size={14} />
+            本地 RAG 混合检索实验室
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'hybrid' ? 'active' : ''}`}
+            onClick={() => onTabChange('hybrid')}
+          >
+            <span className="step-badge">3</span>
+            <MessageSquare size={14} />
+            端侧生成与端云混合路由
+          </button>
+        </nav>
+      </div>
     </>
   );
 }

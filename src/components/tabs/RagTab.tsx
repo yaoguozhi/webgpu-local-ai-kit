@@ -36,29 +36,32 @@ export function RagTab({ ai }: RagTabProps) {
           <span>文档入库（Worker 内分块 + 本地向量化）</span>
           <div className="btn-row">
             <button
-              className="btn primary"
+              type="button"
+              className="btn btn-sm primary"
               disabled={!ai.embeddingInfo || ai.indexing || SAMPLE_DOCS.length === 0}
               onClick={() => void ai.indexDocuments(SAMPLE_DOCS)}
             >
-              <FileText size={14} />
-              {ai.indexing ? '向量化中...' : `注入 ${SAMPLE_DOCS.length} 篇示例文档`}
+              <FileText size={13} />
+              {ai.indexing ? '向量化中…' : `注入 ${SAMPLE_DOCS.length} 篇示例文档`}
             </button>
-            <button className="btn danger" disabled={ai.embeddingLoading || ai.indexing || !ai.ragStats.chunkCount} onClick={() => void ai.clearRag()}>
+            <button
+              type="button"
+              className="btn btn-sm danger"
+              disabled={ai.embeddingLoading || ai.indexing || !ai.ragStats.chunkCount}
+              onClick={() => void ai.clearRag()}
+            >
               清空当前索引
             </button>
           </div>
         </div>
 
         {!ai.embeddingInfo && (
-          <div
-            className="pill warn"
-            style={{ marginBottom: 12, borderRadius: 8, padding: '8px 10px' }}
-          >
-            请先在「1. 硬件探测与镜像 / 缓存底座」加载 Embedding 模型，再导入文档计算向量。
+          <div className="callout warn">
+            请先在「1. 硬件探测与模型底座」加载 Embedding 模型，再导入文档计算向量。
           </div>
         )}
 
-        <div className="grid-3" style={{ marginBottom: 12 }}>
+        <div className="grid-3" style={{ marginBottom: 14 }}>
           <div className="metric-box">
             <div className="metric-label">已索引文档</div>
             <div className="metric-val">{ai.ragStats.docCount}</div>
@@ -76,36 +79,45 @@ export function RagTab({ ai }: RagTabProps) {
         </div>
 
         <div className="form-group">
-          <label className="form-label">批量导入本地 .md / .txt 文件</label>
-          <label className="btn" style={{ width: 'fit-content' }}>
-            <Upload size={14} /> 选择文件入库
-            <input
-              type="file"
-              accept=".md,.txt,.json"
-              multiple
-              style={{ display: 'none' }}
-              onChange={(e) => void handleFileUpload(e)}
-            />
-          </label>
+          <span className="form-label">批量导入本地文件（支持 .md / .txt / .json）</span>
+          <div className="file-upload-zone">
+            <span className="muted">选择单个或多个文档自动切片并持久化至 IndexedDB</span>
+            <label className="btn btn-sm">
+              <Upload size={13} /> 选择文件入库
+              <input
+                type="file"
+                accept=".md,.txt,.json"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => void handleFileUpload(e)}
+              />
+            </label>
+          </div>
         </div>
 
         <div className="form-group">
-          <label className="form-label">或粘贴自定义文本入库</label>
-          <input
-            type="text"
-            value={docTitle}
-            onChange={(e) => setDocTitle(e.target.value)}
-            placeholder="文档标题"
-            style={{ marginBottom: 8 }}
-          />
-          <textarea
-            value={docContent}
-            onChange={(e) => setDocContent(e.target.value)}
-            placeholder="在此粘贴技术文档或业务 FAQ..."
-          />
+          <label className="form-label" htmlFor="custom-doc-title">
+            或粘贴自定义文本入库
+          </label>
+          <div className="input-stack">
+            <input
+              id="custom-doc-title"
+              type="text"
+              value={docTitle}
+              onChange={(e) => setDocTitle(e.target.value)}
+              placeholder="文档标题"
+            />
+            <textarea
+              aria-label="自定义文档正文"
+              value={docContent}
+              onChange={(e) => setDocContent(e.target.value)}
+              placeholder="在此粘贴技术规范、架构笔记或业务 FAQ…"
+            />
+          </div>
         </div>
 
         <button
+          type="button"
           className="btn primary"
           disabled={!ai.embeddingInfo || ai.indexing || !docContent.trim()}
           onClick={async () => {
@@ -117,10 +129,7 @@ export function RagTab({ ai }: RagTabProps) {
         </button>
 
         {ai.ragError && (
-          <div
-            className="pill err"
-            style={{ marginTop: 12, borderRadius: 8, padding: '8px 10px' }}
-          >
+          <div className="callout err" role="alert" style={{ marginTop: 12 }}>
             {ai.ragError}
           </div>
         )}
@@ -133,8 +142,11 @@ export function RagTab({ ai }: RagTabProps) {
         </div>
 
         <div className="form-group">
-          <label className="form-label">检索模式</label>
+          <label className="form-label" htmlFor="search-mode-select">
+            检索策略
+          </label>
           <select
+            id="search-mode-select"
             value={searchMode}
             onChange={(e) => setSearchMode(e.target.value as SearchMode)}
           >
@@ -146,6 +158,7 @@ export function RagTab({ ai }: RagTabProps) {
 
         <div className="btn-row" style={{ marginBottom: 14 }}>
           <input
+            aria-label="检索关键词或问题"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -159,10 +172,11 @@ export function RagTab({ ai }: RagTabProps) {
                 void ai.searchRag(searchQuery, searchMode);
               }
             }}
-            placeholder="输入检索问题（Enter 检索）..."
+            placeholder="输入检索问题（按 Enter 检索）…"
             style={{ flex: 1 }}
           />
           <button
+            type="button"
             className="btn primary"
             onClick={() => void ai.searchRag(searchQuery, searchMode)}
           >
@@ -171,21 +185,27 @@ export function RagTab({ ai }: RagTabProps) {
         </div>
 
         {ai.searchHits.length > 0 ? (
-          ai.searchHits.map((hit) => (
-            <div key={hit.id} className="hit-card">
-              <div className="hit-meta">
-                <span>
-                  {hit.title} · Chunk #{hit.chunkIndex}
-                </span>
-                <span className="mono">score: {hit.score}</span>
+          <div className="hits-list">
+            {ai.searchHits.map((hit, index) => (
+              <div key={hit.id} className="hit-card">
+                <div className="hit-meta">
+                  <span className="hit-title">
+                    #{index + 1} · {hit.title}{' '}
+                    <span className="muted">· Chunk #{hit.chunkIndex}</span>
+                  </span>
+                  <span className="code-tag">score {hit.score}</span>
+                </div>
+                <div className="hit-body">{hit.content}</div>
               </div>
-              <div style={{ fontSize: 13 }}>{hit.content}</div>
-            </div>
-          ))
+            ))}
+          </div>
         ) : (
-          <p className="muted">暂无检索结果。请先入库示例文档后点击「检索」。</p>
+          <div className="empty-well">
+            暂无检索结果。加载 Embedding 模型并注入示例文档后，点击「检索」查看各切片得分。
+          </div>
         )}
       </section>
+
       <RetrievalComparisonPanel key={JSON.stringify([ai.embeddingInfo, ai.ragStats])} ai={ai} />
     </div>
   );

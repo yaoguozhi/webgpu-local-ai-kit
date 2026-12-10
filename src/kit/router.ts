@@ -9,7 +9,8 @@ import type {
 } from './types';
 
 const SENSITIVE_PATTERNS = [
-  /\[隐私\]|\[保密\]|\[内网\]/i,
+  // Match real [隐私]/[保密]/[内网] markers while ignoring inline-code mentions like `[隐私]` in policy docs
+  /(?:^|[^`])\[(?:隐私|保密|内网)\](?!`)/i,
   /\bsk-[A-Za-z0-9]{16,}\b/,
   /\b1[3-9]\d{9}\b/,
   /\b\d{17}[\dXx]\b/,
