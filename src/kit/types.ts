@@ -111,6 +111,32 @@ export interface RagIndexStats {
 
 export type RoutePolicy = 'auto' | 'force-local' | 'force-cloud';
 
+export type CloudPrivacyMode = 'redact-pii' | 'strict-block';
+
+export type SensitiveEntityKind =
+  | 'SECRET'
+  | 'ID_CARD'
+  | 'PHONE'
+  | 'EMAIL'
+  | 'INTERNAL_IP';
+
+export interface RedactionEntry {
+  placeholder: string;
+  tokenKey: string;
+  kind: SensitiveEntityKind;
+  label: string;
+  original: string;
+  masked: string;
+  count: number;
+}
+
+export interface RedactionAudit {
+  entries: RedactionEntry[];
+  totalReplacements: number;
+  restoredCount: number;
+  outboundUserPreview: string;
+}
+
 export interface CloudApiConfig {
   baseUrl: string;
   apiKey: string;
@@ -118,14 +144,14 @@ export interface CloudApiConfig {
 }
 
 export interface RouteDecision {
-  target: 'local-webgpu' | 'cloud-api' | 'blocked';
+  target: 'local-webgpu' | 'cloud-api' | 'cloud-redacted' | 'blocked';
   reason: string;
 }
 
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
 export interface GenerationMetrics {
-  target: 'local-webgpu' | 'cloud-api';
+  target: 'local-webgpu' | 'cloud-api' | 'cloud-redacted';
   model: string;
   ttftMs: number | null;
   totalMs: number;
@@ -140,6 +166,7 @@ export interface ChatTurn {
   routeDecision?: RouteDecision;
   metrics?: GenerationMetrics;
   citations?: RagSearchHit[];
+  redactionAudit?: RedactionAudit;
 }
 
 export interface CacheStats {

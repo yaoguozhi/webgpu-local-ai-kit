@@ -17,7 +17,10 @@
   - **ONNX Runtime 本地同源托管**：通过 `scripts/copy-ort-wasm.mjs` 自动将 ONNX Runtime WebGPU/WASM 运行时复制到 `public/ort/`，彻底摆脱对 `cdn.jsdelivr.net` 的依赖；
   - **ModelScope 魔搭双引擎直连（默认）**：同时改写 Transformers.js 与 WebLLM (`mlc-ai/*`) 权重地址走魔搭国内 CDN，并为 WebLLM 算子 `.wasm` 提供 `ghfast.top` → `gh-proxy.com` → `raw.githubusercontent.com` 多级自动回退；
   - 可查看 CacheStorage、OPFS 占用，并单独清理工作台支持的模型缓存文件。
-- **端云混合路由（Hybrid Router）**：支持 `auto` / `force-local` / `force-cloud` 三种策略；自动识别 `[隐私]`、`[保密]`、手机号或 `sk-...` 等敏感模式强制留存本地处理，内置免 Key 本地模拟云端 SSE 网关（`/api/mock-cloud/v1`）以及 DeepSeek / 通义千问快捷模板，实时统计 `TTFT` 与 `tokens/s`。
+- **端云混合路由与可逆隐私脱敏代理（Hybrid Router + Redact & Restore）**：
+  - 支持 `auto` / `force-local` / `force-cloud` 路由策略与 `redact-pii` / `strict-block` 云端隐私模式；
+  - **端侧脱敏上云 + 流式还原**：在无可用本地大模型或长文本分流场景下，浏览器自动将手机号、身份证、邮箱、`sk-...` 密钥及内网 IP 替换为 `{{PHONE_1}}` 等内存占位符后再外发云端，并在 SSE 流式返回过程中带缓冲防抖实时还原真实明文，提供可视化脱敏审计抽屉；
+  - 对携带 `[隐私]` / `[保密]` / `[内网]` 整篇密级标记的请求始终硬阻断上云；内置免 Key 本地模拟云端 SSE 网关（`/api/mock-cloud/v1`）及 DeepSeek / 通义千问快捷模板。
 - **显存生命周期管理**：支持显式调用 `disposeEmbedding()` 与 `unloadLocalLLM()` 释放 GPU/WASM 资源，降低多标签页 OOM 风险。
 
 ---
@@ -77,6 +80,7 @@ webgpu-local-ai-kit/
         ├── gpuProbe.ts             # WebGPU / WASM SIMD / 存储能力探测
         ├── modelCache.ts           # Cache API & OPFS 缓存统计与清理
         ├── chunker.ts              # 中英文 Markdown 重叠分块器
+        ├── privacy.ts              # 端侧敏感实体识别、内存映射脱敏与跨帧 SSE 流式还原
         ├── router.ts               # 端云混合路由策略 & OpenAI 兼容 SSE 流式客户端
         ├── client.ts               # 统一管理双 Worker 与生命周期的 LocalAIClient
         └── workers/

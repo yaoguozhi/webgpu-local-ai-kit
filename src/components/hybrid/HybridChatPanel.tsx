@@ -1,12 +1,27 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Send, Square } from 'lucide-react';
+import { ChevronDown, Send, ShieldCheck, Square } from 'lucide-react';
 import type { LocalAIController } from '../../hooks/useLocalAI';
+import type { RouteDecision } from '../../kit/types';
 
 const QUICK_PROMPTS = [
+  '请核查节点 192.168.10.45 上密钥 sk-live9876543210abcdef 的限流告警并通知 13812345678',
   '[隐私] 总结一下文档中关于 WebGPU 降级和显存释放的注意事项',
   '接口报错 ERR_RAG_50308 该如何降级处理？',
   '线上发生 P0 级白屏故障，多快必须接警与止血？',
 ];
+
+function formatRouteBadge(decision: RouteDecision): { className: string; label: string } {
+  switch (decision.target) {
+    case 'blocked':
+      return { className: 'pill warn', label: '已拦截' };
+    case 'local-webgpu':
+      return { className: 'pill ok', label: 'local-webgpu' };
+    case 'cloud-redacted':
+      return { className: 'pill redact', label: '端侧脱敏上云' };
+    default:
+      return { className: 'pill info', label: 'cloud-api' };
+  }
+}
 
 interface HybridChatPanelProps {
   ai: LocalAIController;
@@ -64,8 +79,7 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
         {ai.chatTurns.length === 0 ? (
           <div className="chat-empty">
             <p>
-              加载本地 WebLLM 模型或配置云端 API 后开始对话。每轮回复均实时记录路由决策原因、TTFT
-              首字延迟与生成吞吐。
+              加载本地 WebLLM 模型或配置云端 API 后开始对话。支持无显卡场景下将敏感实体在浏览器本地脱敏上云并流式还原。
             </p>
             <div className="chip-row" style={{ justifyContent: 'center' }}>
               {QUICK_PROMPTS.map((sample) => (
@@ -81,57 +95,82 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
             </div>
           </div>
         ) : (
-          ai.chatTurns.map((turn) => (
-            <div key={turn.id} className={`msg ${turn.role}`}>
-              {turn.routeDecision && (
-                <div className="msg-header">
-                  <span
-                    className={`pill ${
-                      turn.routeDecision.target === 'blocked'
-                        ? 'warn'
-                        : turn.routeDecision.target === 'local-webgpu'
-                          ? 'ok'
-                          : 'info'
-                    }`}
-                  >
-                    <span className="status-dot" />
-                    {turn.routeDecision.target === 'blocked'
-                      ? '已拦截'
-                      : turn.routeDecision.target}
-                  </span>
-                  {turn.routeDecision.target !== 'blocked' && (
-                    <span className="muted">{turn.routeDecision.reason}</span>
-                  )}
-                </div>
-              )}
+          ai.chatTurns.map((turn) => {
+            const badge = turn.routeDecision ? formatRouteBadge(turn.routeDecision) : null;
+            return (
+              <div key={turn.id} className={`msg ${turn.role}`}>
+                {turn.routeDecision && badge && (
+                  <div className="msg-header">
+                    <span className={badge.className}>
+                      <span className="status-dot" />
+                      {badge.label}
+                    </span>
+                    {turn.routeDecision.target !== 'blocked' && (
+                      <span className="muted">{turn.routeDecision.reason}</span>
+                    )}
+                  </div>
+                )}
 
-              <div>{turn.content || (turn.role === 'assistant' ? '正在生成回复…' : '')}</div>
+                <div>{turn.content || (turn.role === 'assistant' ? '正在生成回复…' : '')}</div>
 
-              {((turn.citations && turn.citations.length > 0) || turn.metrics) && (
-                <div className="msg-footer">
-                  {turn.citations && turn.citations.length > 0 && (
-                    <div className="citation-row">
-                      <span>引用切片：</span>
-                      {turn.citations.map((c) => (
-                        <span key={c.id} className="code-tag">
-                          {c.title} #{c.chunkIndex} ({c.score})
-                        </span>
-                      ))}
+                {turn.redactionAudit && (
+                  <details className="redaction-audit">
+                    <summary>
+                      <span className="audit-summary-left">
+                        <ShieldCheck size={13} color="#34d399" />
+                        端侧脱敏审计 · 外发前拦截替换 {turn.redactionAudit.totalReplacements} 处（
+                        {turn.redactionAudit.entries.length} 类实体），流式已还原{' '}
+                        {turn.redactionAudit.restoredCount} 处
+                      </span>
+                      <ChevronDown size={13} className="muted" />
+                    </summary>
+
+                    <div className="audit-body">
+                      <div className="audit-section">
+                        <div className="audit-label">本地内存映射表（真实明文未离开浏览器）</div>
+                        <div className="audit-tags">
+                          {turn.redactionAudit.entries.map((entry) => (
+                            <span key={entry.placeholder} className="code-tag">
+                              {entry.placeholder} ⇄ {entry.label}({entry.original})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="audit-section">
+                        <div className="audit-label">云端实际接收的脱敏报文（HTTP Outbound Payload）</div>
+                        <div className="audit-payload">{turn.redactionAudit.outboundUserPreview}</div>
+                      </div>
                     </div>
-                  )}
+                  </details>
+                )}
 
-                  {turn.metrics && (
-                    <div className="telemetry-line">
-                      <span>model: {turn.metrics.model}</span>
-                      <span>TTFT: {turn.metrics.ttftMs ?? '-'} ms</span>
-                      <span>total: {turn.metrics.totalMs} ms</span>
-                      <span>speed: {turn.metrics.tokensPerSec ?? '-'} tok/s</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          ))
+                {((turn.citations && turn.citations.length > 0) || turn.metrics) && (
+                  <div className="msg-footer">
+                    {turn.citations && turn.citations.length > 0 && (
+                      <div className="citation-row">
+                        <span>引用切片：</span>
+                        {turn.citations.map((c) => (
+                          <span key={c.id} className="code-tag">
+                            {c.title} #{c.chunkIndex} ({c.score})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {turn.metrics && (
+                      <div className="telemetry-line">
+                        <span>model: {turn.metrics.model}</span>
+                        <span>TTFT: {turn.metrics.ttftMs ?? '-'} ms</span>
+                        <span>total: {turn.metrics.totalMs} ms</span>
+                        <span>speed: {turn.metrics.tokensPerSec ?? '-'} tok/s</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
 

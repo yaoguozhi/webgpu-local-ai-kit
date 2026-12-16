@@ -8,6 +8,7 @@ import type {
   CacheStats,
   ChatTurn,
   CloudApiConfig,
+  CloudPrivacyMode,
   EmbeddingInitResult,
   HardwareCapabilities,
   MirrorPreset,
@@ -88,6 +89,7 @@ export function useLocalAI() {
   const [llmError, setLlmError] = useState<string | null>(null);
 
   const [routePolicy, setRoutePolicy] = useState<RoutePolicy>('auto');
+  const [cloudPrivacyMode, setCloudPrivacyMode] = useState<CloudPrivacyMode>('redact-pii');
   const [cloudConfig, setCloudConfig] = useState<CloudApiConfig>({
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
@@ -284,6 +286,7 @@ export function useLocalAI() {
         ];
         const routeDecision = decideInferenceRoute({
           policy: routePolicy,
+          cloudPrivacyMode,
           messages,
           capabilities,
           localLlmReady: Boolean(llmReadyModel),
@@ -301,22 +304,31 @@ export function useLocalAI() {
           updateAnswer({ content: text });
         };
 
-        const metrics =
-          routeDecision.target === 'cloud-api'
-            ? await streamCloudChatCompletion({
-                config: cloudConfig,
+        const isCloudRoute =
+          routeDecision.target === 'cloud-api' || routeDecision.target === 'cloud-redacted';
+
+        const outcome = isCloudRoute
+          ? await streamCloudChatCompletion({
+              config: cloudConfig,
+              messages,
+              redactPii: routeDecision.target === 'cloud-redacted',
+              onDelta: updateContent,
+              signal: controller.signal,
+            })
+          : {
+              metrics: await client.streamLocalChat({
                 messages,
                 onDelta: updateContent,
                 signal: controller.signal,
-              })
-            : await client.streamLocalChat({
-                messages,
-                onDelta: updateContent,
-                signal: controller.signal,
-              });
+              }),
+              redactionAudit: undefined,
+            };
 
         controller.signal.throwIfAborted();
-        updateAnswer({ metrics });
+        updateAnswer({
+          metrics: outcome.metrics,
+          redactionAudit: outcome.redactionAudit,
+        });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         updateAnswer({ content: controller.signal.aborted
@@ -332,6 +344,7 @@ export function useLocalAI() {
       ragStats.chunkCount,
       embeddingInfo,
       routePolicy,
+      cloudPrivacyMode,
       capabilities,
       llmReadyModel,
       cloudConfig,
@@ -370,6 +383,8 @@ export function useLocalAI() {
     llmError,
     routePolicy,
     setRoutePolicy,
+    cloudPrivacyMode,
+    setCloudPrivacyMode,
     cloudConfig,
     setCloudConfig,
     chatTurns,

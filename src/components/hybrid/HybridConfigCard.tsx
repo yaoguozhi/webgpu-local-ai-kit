@@ -1,6 +1,6 @@
 import { ShieldCheck } from 'lucide-react';
 import type { LocalAIController } from '../../hooks/useLocalAI';
-import type { RoutePolicy } from '../../kit/types';
+import type { CloudPrivacyMode, RoutePolicy } from '../../kit/types';
 
 interface HybridConfigCardProps {
   ai: LocalAIController;
@@ -86,10 +86,28 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
           onChange={(e) => ai.setRoutePolicy(e.target.value as RoutePolicy)}
         >
           <option value="auto">
-            auto（敏感信息自动留本地，无显卡或未加载本地模型自动分流云端）
+            auto（本地就绪时优先端侧；无显卡或未加载本地模型自动分流云端）
           </option>
           <option value="force-local">force-local（强制本地 WebGPU 推理）</option>
           <option value="force-cloud">force-cloud（强制云端 OpenAI 兼容接口）</option>
+        </select>
+      </div>
+
+      <div className="form-group">
+        <label className="form-label" htmlFor="privacy-mode-select">
+          云端敏感数据处理策略（Redact &amp; Restore）
+        </label>
+        <select
+          id="privacy-mode-select"
+          value={ai.cloudPrivacyMode}
+          onChange={(e) => ai.setCloudPrivacyMode(e.target.value as CloudPrivacyMode)}
+        >
+          <option value="redact-pii">
+            可逆脱敏上云（默认 · 手机号/密钥/邮箱/身份证/内网 IP 变占位符，流式实时还原）
+          </option>
+          <option value="strict-block">
+            严格阻断上云（含任何敏感字段一律禁止发往云端）
+          </option>
         </select>
       </div>
 
@@ -165,11 +183,13 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
       <div className="callout">
         <div className="callout-title">
           <ShieldCheck size={14} color="#10b981" />
-          隐私触发与防泄漏保护
+          分级隐私防泄漏策略
         </div>
         <div className="muted">
-          当前问题、最近两轮已完成问答或召回片段含 <code>[隐私]</code>、<code>[保密]</code>、手机号或{' '}
-          <code>sk-...</code> 密钥时，只允许本地推理；强制云端或本地未加载时将直接拦截请求。
+          • 结构化实体（手机号、身份证、邮箱、<code>sk-...</code> 密钥、内网 IP）：本地未加载时自动替换为{' '}
+          <code>{'{{PHONE_1}}'}</code> 等占位符脱敏上云，流式返回时本地无感还原；
+          <br />• 整篇密级标记（<code>[隐私]</code> / <code>[保密]</code> / <code>[内网]</code>
+          ）：始终禁止上云，仅允许本地 WebGPU 推理。
         </div>
       </div>
     </section>
