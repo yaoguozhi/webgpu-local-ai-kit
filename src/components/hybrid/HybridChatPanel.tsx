@@ -161,9 +161,30 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
                     {turn.metrics && (
                       <div className="telemetry-line">
                         <span>model: {turn.metrics.model}</span>
+                        {turn.metrics.promptTokens != null &&
+                          turn.metrics.completionTokens != null && (
+                            <span>
+                              tokens:{' '}
+                              {turn.metrics.tokenSource === 'estimated' ? '~' : ''}
+                              {turn.metrics.promptTokens} in →{' '}
+                              {turn.metrics.tokenSource === 'estimated' ? '~' : ''}
+                              {turn.metrics.completionTokens} out
+                              {turn.metrics.tokenSource === 'exact' ? ' (exact)' : ''}
+                            </span>
+                          )}
                         <span>TTFT: {turn.metrics.ttftMs ?? '-'} ms</span>
-                        <span>total: {turn.metrics.totalMs} ms</span>
-                        <span>speed: {turn.metrics.tokensPerSec ?? '-'} tok/s</span>
+                        <span>
+                          Prefill: {turn.metrics.prefillTokensPerSec ?? '-'} tok/s
+                        </span>
+                        <span>
+                          Decode:{' '}
+                          {turn.metrics.decodeTokensPerSec ?? turn.metrics.tokensPerSec ?? '-'}{' '}
+                          tok/s
+                        </span>
+                        {turn.metrics.tpotMs != null && (
+                          <span>TPOT: {turn.metrics.tpotMs} ms/tok</span>
+                        )}
+                        <span>E2E: {turn.metrics.totalMs} ms</span>
                       </div>
                     )}
                   </div>

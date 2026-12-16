@@ -38,6 +38,23 @@ export interface WebLLMMirrorOptions {
   customHost?: string;
 }
 
+export interface WebLLMModelSummary {
+  model_id: string;
+  model: string;
+  model_lib: string;
+  vram_required_MB?: number;
+}
+
+export type VramIdleTimeoutSec = 0 | 30 | 300 | 900 | 1800;
+
+export interface RuntimeFootprint {
+  webllmChunkLoaded: boolean;
+  aiWorkerActive: boolean;
+  llmWorkerActive: boolean;
+  loadedLlmModelId: string | null;
+  estimatedVramMB: number | null;
+}
+
 export interface ModelDownloadProgress {
   source: 'embedding' | 'llm';
   status: string;
@@ -155,8 +172,14 @@ export interface GenerationMetrics {
   model: string;
   ttftMs: number | null;
   totalMs: number;
+  tpotMs?: number | null;
   outputChars: number;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  prefillTokensPerSec?: number | null;
+  decodeTokensPerSec?: number | null;
   tokensPerSec: number | null;
+  tokenSource?: 'exact' | 'estimated';
 }
 
 export interface ChatTurn {

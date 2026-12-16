@@ -1,6 +1,7 @@
-import { ShieldCheck } from 'lucide-react';
+import { Clock, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { LocalAIController } from '../../hooks/useLocalAI';
-import type { CloudPrivacyMode, RoutePolicy } from '../../kit/types';
+import { formatCountdown } from '../../kit/telemetry';
+import type { CloudPrivacyMode, RoutePolicy, VramIdleTimeoutSec } from '../../kit/types';
 
 interface HybridConfigCardProps {
   ai: LocalAIController;
@@ -73,6 +74,72 @@ export function HybridConfigCard({ ai }: HybridConfigCardProps) {
           {ai.llmError}
         </div>
       )}
+
+      {ai.llmAutoReleaseNotice && (
+        <div className="callout warn" role="status">
+          <div className="auto-release-banner">
+            <span>{ai.llmAutoReleaseNotice}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={ai.llmLoading}
+              onClick={() => void ai.initLlm()}
+            >
+              <RotateCcw size={12} /> 立即重载
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="kv-list" style={{ marginBottom: 14 }}>
+        <div className="kv-row">
+          <span className="kv-key">WebLLM SDK 分包</span>
+          <span className="kv-val">
+            {ai.runtimeFootprint.webllmChunkLoaded ? (
+              <span className="state-tag ok">已按需动态加载</span>
+            ) : (
+              <span className="code-tag">首屏已剥离 · 0 KB 预载</span>
+            )}
+          </span>
+        </div>
+        <div className="kv-row">
+          <span className="kv-key">LLM Worker / 显存占用</span>
+          <span className="kv-val">
+            {ai.llmReadyModel ? (
+              <span className="state-tag ok">
+                活跃 · ~{ai.runtimeFootprint.estimatedVramMB ?? '?'} MB VRAM
+              </span>
+            ) : (
+              <span className="code-tag">休眠 · 0 MB VRAM</span>
+            )}
+          </span>
+        </div>
+      </div>
+
+      <div className="form-group">
+        <div className="label-row">
+          <label className="form-label" htmlFor="vram-idle-select">
+            空闲显存自动释放守护（VRAM Idle TTL）
+          </label>
+          {ai.llmReadyModel && ai.llmIdleRemainingSec !== null && (
+            <span className="pill info">
+              <Clock size={11} />
+              倒计时 {formatCountdown(ai.llmIdleRemainingSec)}
+            </span>
+          )}
+        </div>
+        <select
+          id="vram-idle-select"
+          value={ai.llmIdleTimeoutSec}
+          onChange={(e) => ai.setLlmIdleTimeoutSec(Number(e.target.value) as VramIdleTimeoutSec)}
+        >
+          <option value={300}>空闲 5 分钟自动释放 VRAM &amp; Worker（默认推荐）</option>
+          <option value={900}>空闲 15 分钟自动释放 VRAM &amp; Worker</option>
+          <option value={1800}>空闲 30 分钟自动释放 VRAM &amp; Worker</option>
+          <option value={30}>空闲 30 秒自动释放（快速验证 / 压测演示）</option>
+          <option value={0}>关闭自动释放（模型常驻显存）</option>
+        </select>
+      </div>
 
       <hr className="section-divider" />
 

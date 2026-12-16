@@ -18,7 +18,9 @@ import type {
   RagSearchHit,
   RoutePolicy,
   RetrievalCase,
+  RuntimeFootprint,
   SearchMode,
+  VramIdleTimeoutSec,
 } from '../kit/types';
 
 export const EMBEDDING_PRESETS = [
@@ -50,8 +52,18 @@ export function useLocalAI() {
   const clientRef = useRef<LocalAIClient | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const nextTurnId = useRef(0);
+  const lastLlmActiveAtRef = useRef<number>(Date.now());
+  const llmBusyRef = useRef(false);
 
   const webllmModels = useMemo(() => getLightweightWebLLMModels(), []);
+
+  const [runtimeFootprint, setRuntimeFootprint] = useState<RuntimeFootprint>({
+    webllmChunkLoaded: false,
+    aiWorkerActive: false,
+    llmWorkerActive: false,
+    loadedLlmModelId: null,
+    estimatedVramMB: null,
+  });
 
   const [capabilities, setCapabilities] = useState<HardwareCapabilities | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
@@ -87,6 +99,9 @@ export function useLocalAI() {
   const [llmReadyModel, setLlmReadyModel] = useState<string | null>(null);
   const [llmProgress, setLlmProgress] = useState<ModelDownloadProgress | null>(null);
   const [llmError, setLlmError] = useState<string | null>(null);
+  const [llmIdleTimeoutSec, setLlmIdleTimeoutSec] = useState<VramIdleTimeoutSec>(300);
+  const [llmIdleRemainingSec, setLlmIdleRemainingSec] = useState<number | null>(null);
+  const [llmAutoReleaseNotice, setLlmAutoReleaseNotice] = useState<string | null>(null);
 
   const [routePolicy, setRoutePolicy] = useState<RoutePolicy>('auto');
   const [cloudPrivacyMode, setCloudPrivacyMode] = useState<CloudPrivacyMode>('redact-pii');
@@ -111,12 +126,16 @@ export function useLocalAI() {
   }, []);
 
   useEffect(() => {
-    clientRef.current = new LocalAIClient();
+    const client = new LocalAIClient({
+      onRuntimeChange: (footprint) => setRuntimeFootprint(footprint),
+    });
+    clientRef.current = client;
+    setRuntimeFootprint(client.getRuntimeFootprint());
     void refreshProbe();
     void refreshCaches();
     return () => {
       abortRef.current?.abort();
-      clientRef.current?.dispose();
+      client.dispose();
       clientRef.current = null;
     };
   }, [refreshProbe, refreshCaches]);
@@ -217,30 +236,92 @@ export function useLocalAI() {
   const initLlm = useCallback(async () => {
     const client = clientRef.current;
     if (!client) return;
+    llmBusyRef.current = true;
     setLlmLoading(true);
     setLlmError(null);
+    setLlmAutoReleaseNotice(null);
     try {
       await client.initLocalLLM(
         llmModelId,
         { preset: mirrorPreset, customHost: customMirrorHost },
         (progress) => setLlmProgress(progress)
       );
+      lastLlmActiveAtRef.current = Date.now();
       setLlmReadyModel(llmModelId);
       await refreshCaches();
     } catch (err) {
       setLlmError(err instanceof Error ? err.message : String(err));
     } finally {
+      llmBusyRef.current = false;
+      lastLlmActiveAtRef.current = Date.now();
       setLlmLoading(false);
     }
   }, [llmModelId, mirrorPreset, customMirrorHost, refreshCaches]);
 
-  const unloadLlm = useCallback(async () => {
-    const client = clientRef.current;
-    if (!client) return;
-    await client.unloadLocalLLM();
-    setLlmReadyModel(null);
-    setLlmProgress(null);
-  }, []);
+  const unloadLlm = useCallback(
+    async (reason: 'manual' | 'idle-timeout' = 'manual') => {
+      const client = clientRef.current;
+      if (!client) return;
+      if (reason === 'idle-timeout' && (llmBusyRef.current || abortRef.current)) {
+        return;
+      }
+      const prevFootprint = client.getRuntimeFootprint();
+      const releasedModel = prevFootprint.loadedLlmModelId;
+      const releasedVram = prevFootprint.estimatedVramMB;
+
+      llmBusyRef.current = true;
+      try {
+        await client.unloadLocalLLM();
+        setLlmReadyModel(null);
+        setLlmProgress(null);
+        setLlmIdleRemainingSec(null);
+        if (reason === 'idle-timeout' && releasedModel) {
+          const timeStr = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+          setLlmAutoReleaseNotice(
+            `已于 ${timeStr} 空闲超时自动释放 ${releasedModel}${
+              releasedVram ? `（回收 ~${releasedVram} MB VRAM 并销毁 Worker 线程）` : ''
+            }。模型权重仍保留在本地缓存，可随时秒级重载。`
+          );
+        } else if (reason === 'manual') {
+          setLlmAutoReleaseNotice(null);
+        }
+      } finally {
+        llmBusyRef.current = false;
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!llmReadyModel || llmIdleTimeoutSec <= 0) {
+      setLlmIdleRemainingSec(null);
+      return;
+    }
+
+    lastLlmActiveAtRef.current = Date.now();
+    setLlmIdleRemainingSec(llmIdleTimeoutSec);
+
+    const timer = window.setInterval(() => {
+      if (llmBusyRef.current || streaming || llmLoading || abortRef.current) {
+        lastLlmActiveAtRef.current = Date.now();
+        setLlmIdleRemainingSec(llmIdleTimeoutSec);
+        return;
+      }
+
+      const elapsedSec = (Date.now() - lastLlmActiveAtRef.current) / 1000;
+      const remaining = Math.max(0, Math.ceil(llmIdleTimeoutSec - elapsedSec));
+      setLlmIdleRemainingSec(remaining);
+
+      if (remaining <= 0) {
+        window.clearInterval(timer);
+        void unloadLlm('idle-timeout');
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [llmReadyModel, llmIdleTimeoutSec, streaming, llmLoading, unloadLlm]);
 
   const abortGeneration = useCallback(() => {
     abortRef.current?.abort();
@@ -307,6 +388,11 @@ export function useLocalAI() {
         const isCloudRoute =
           routeDecision.target === 'cloud-api' || routeDecision.target === 'cloud-redacted';
 
+        if (!isCloudRoute) {
+          llmBusyRef.current = true;
+          lastLlmActiveAtRef.current = Date.now();
+        }
+
         const outcome = isCloudRoute
           ? await streamCloudChatCompletion({
               config: cloudConfig,
@@ -335,6 +421,10 @@ export function useLocalAI() {
           ? [answer, '已中断'].filter(Boolean).join('\n\n')
           : `⚠️ 推理执行失败：${message}` });
       } finally {
+        if (llmBusyRef.current) {
+          llmBusyRef.current = false;
+          lastLlmActiveAtRef.current = Date.now();
+        }
         setStreaming(false);
         abortRef.current = null;
       }
@@ -354,6 +444,7 @@ export function useLocalAI() {
 
   return {
     capabilities,
+    runtimeFootprint,
     cacheStats,
     cacheMessage,
     mirrorPreset,
@@ -381,6 +472,10 @@ export function useLocalAI() {
     llmReadyModel,
     llmProgress,
     llmError,
+    llmIdleTimeoutSec,
+    setLlmIdleTimeoutSec,
+    llmIdleRemainingSec,
+    llmAutoReleaseNotice,
     routePolicy,
     setRoutePolicy,
     cloudPrivacyMode,

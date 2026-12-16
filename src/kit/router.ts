@@ -4,6 +4,7 @@ import {
   hasRedactablePii,
   redactMessagesForCloud,
 } from './privacy';
+import { estimateMessagesTokens, estimateTokenCount } from './telemetry';
 import type {
   ChatMessage,
   ChatTurn,
@@ -204,21 +205,34 @@ export async function streamCloudChatCompletion(params: {
   const startedAt = performance.now();
   let ttftMs: number | null = null;
   let rawFullText = '';
+  let cloudUsage: { promptTokens: number; completionTokens: number } | null = null;
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
-    },
-    body: JSON.stringify({
-      model: config.model,
-      messages: outboundMessages,
-      stream: true,
-      temperature: 0.4,
-    }),
-    signal,
-  });
+  const postCompletion = (includeUsage: boolean) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages: outboundMessages,
+        stream: true,
+        ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
+        temperature: 0.4,
+      }),
+      signal,
+    });
+
+  let response = await postCompletion(true);
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    if (response.status === 400 && /stream_options/i.test(errText)) {
+      response = await postCompletion(false);
+    } else {
+      throw new Error(`云端 API 请求失败 (${response.status}): ${errText || response.statusText}`);
+    }
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
@@ -229,6 +243,43 @@ export async function streamCloudChatCompletion(params: {
   if (!reader) {
     throw new Error('云端 API 未返回可读流');
   }
+
+  const processSseLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (payload === '[DONE]') return;
+
+    try {
+      const parsed = JSON.parse(payload) as {
+        choices?: Array<{ delta?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      if (
+        parsed.usage &&
+        typeof parsed.usage.prompt_tokens === 'number' &&
+        typeof parsed.usage.completion_tokens === 'number'
+      ) {
+        cloudUsage = {
+          promptTokens: parsed.usage.prompt_tokens,
+          completionTokens: parsed.usage.completion_tokens,
+        };
+      }
+      const delta = parsed.choices?.[0]?.delta?.content;
+      if (delta) {
+        if (ttftMs === null) {
+          ttftMs = Math.round(performance.now() - startedAt);
+        }
+        rawFullText += delta;
+        const liveText = session
+          ? session.restoreStreamText(rawFullText, false).text
+          : rawFullText;
+        onDelta(liveText);
+      }
+    } catch {
+      // Ignore partial or malformed SSE lines
+    }
+  };
 
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
@@ -242,30 +293,12 @@ export async function streamCloudChatCompletion(params: {
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line.startsWith('data:')) continue;
-      const payload = line.slice(5).trim();
-      if (payload === '[DONE]') continue;
-
-      try {
-        const parsed = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string } }>;
-        };
-        const delta = parsed.choices?.[0]?.delta?.content;
-        if (delta) {
-          if (ttftMs === null) {
-            ttftMs = Math.round(performance.now() - startedAt);
-          }
-          rawFullText += delta;
-          const liveText = session
-            ? session.restoreStreamText(rawFullText, false).text
-            : rawFullText;
-          onDelta(liveText);
-        }
-      } catch {
-        // Ignore partial or malformed SSE lines
-      }
+      processSseLine(rawLine);
     }
+  }
+
+  if (buffer.trim()) {
+    processSseLine(buffer);
   }
 
   let finalText = rawFullText;
@@ -285,8 +318,24 @@ export async function streamCloudChatCompletion(params: {
   }
 
   const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
-  const approxTokens = Math.max(1, Math.round(finalText.length / 2.2));
+  const usedUsage = cloudUsage as { promptTokens: number; completionTokens: number } | null;
+  const promptTokens = usedUsage
+    ? usedUsage.promptTokens
+    : estimateMessagesTokens(outboundMessages);
+  const completionTokens = usedUsage
+    ? usedUsage.completionTokens
+    : estimateTokenCount(rawFullText);
   const decodeSeconds = Math.max(0.05, (totalMs - (ttftMs ?? 0)) / 1000);
+  const decodeTokensPerSec =
+    completionTokens > 0 ? Number((completionTokens / decodeSeconds).toFixed(1)) : null;
+  const prefillTokensPerSec =
+    ttftMs && ttftMs > 0 && promptTokens > 0
+      ? Number((promptTokens / (ttftMs / 1000)).toFixed(1))
+      : null;
+  const tpotMs =
+    completionTokens > 1
+      ? Number(((totalMs - (ttftMs ?? 0)) / (completionTokens - 1)).toFixed(1))
+      : null;
 
   return {
     metrics: {
@@ -294,8 +343,14 @@ export async function streamCloudChatCompletion(params: {
       model: config.model,
       ttftMs,
       totalMs,
+      tpotMs,
       outputChars: finalText.length,
-      tokensPerSec: Number((approxTokens / decodeSeconds).toFixed(1)),
+      promptTokens,
+      completionTokens,
+      prefillTokensPerSec,
+      decodeTokensPerSec,
+      tokensPerSec: decodeTokensPerSec,
+      tokenSource: usedUsage ? 'exact' : 'estimated',
     },
     redactionAudit,
   };

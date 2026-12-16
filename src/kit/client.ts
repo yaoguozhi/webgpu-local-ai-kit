@@ -1,14 +1,14 @@
 import { proxy, wrap, type Remote } from 'comlink';
-import {
-  ModelType,
-  prebuiltAppConfig,
+import type {
+  AppConfig,
+  CompletionUsage,
+  InitProgressReport,
   WebWorkerMLCEngine,
-  type AppConfig,
-  type InitProgressReport,
-  type ModelRecord,
 } from '@mlc-ai/web-llm';
+import { LIGHTWEIGHT_WEBLLM_MODELS } from 'virtual:webllm-catalog';
 import type { AIWorkerApi } from './workers/ai.worker';
 import { resolveMirrorSource } from './mirror';
+import { estimateMessagesTokens, estimateTokenCount } from './telemetry';
 import type {
   EmbeddingInitConfig,
   EmbeddingInitResult,
@@ -18,9 +18,13 @@ import type {
   RagIndexStats,
   RagSearchHit,
   RetrievalCase,
+  RuntimeFootprint,
   SearchMode,
   WebLLMMirrorOptions,
+  WebLLMModelSummary,
 } from './types';
+
+type WebLLMModule = typeof import('@mlc-ai/web-llm');
 
 function toModelScopeMlcUrl(hfUrl: string, baseHost: string): string {
   const cleanBase = baseHost.trim().replace(/\/+$/, '');
@@ -41,9 +45,10 @@ function rewriteModelMirror(
   return {
     ...baseConfig,
     model_list: baseConfig.model_list.map((record) => {
-      const modelUrl = source.revision === 'master'
-        ? toModelScopeMlcUrl(record.model, source.host)
-        : record.model.replace(/^https:\/\/huggingface\.co/, source.host);
+      const modelUrl =
+        source.revision === 'master'
+          ? toModelScopeMlcUrl(record.model, source.host)
+          : record.model.replace(/^https:\/\/huggingface\.co/, source.host);
 
       let modelLib = record.model_lib;
       if (wasmProxyPrefix && modelLib.startsWith('https://raw.githubusercontent.com/')) {
@@ -59,64 +64,102 @@ function rewriteModelMirror(
   };
 }
 
-export function getLightweightWebLLMModels(): ModelRecord[] {
-  const preferredOrder = [
-    'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
-    'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
-    'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-    'Llama-3.2-1B-Instruct-q4f16_1-MLC',
-    'SmolLM2-360M-Instruct-q4f16_1-MLC',
-  ];
-
-  const smallModels = prebuiltAppConfig.model_list.filter(
-    (m) =>
-      (m.vram_required_MB ?? 9999) <= 2600 &&
-      m.model_type !== ModelType.embedding &&
-      m.model_type !== ModelType.VLM &&
-      !/embed/i.test(m.model_id)
-  );
-
-  return smallModels.sort((a, b) => {
-    const idxA = preferredOrder.indexOf(a.model_id);
-    const idxB = preferredOrder.indexOf(b.model_id);
-    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return (a.vram_required_MB ?? 9999) - (b.vram_required_MB ?? 9999);
-  });
+export function getLightweightWebLLMModels(): WebLLMModelSummary[] {
+  return LIGHTWEIGHT_WEBLLM_MODELS;
 }
 
 export class LocalAIClient {
-  private aiWorker: Worker;
-  private aiProxy: Remote<AIWorkerApi>;
-  private llmWorker: Worker;
-  private llmEngine: WebWorkerMLCEngine;
+  private aiWorker: Worker | null = null;
+  private aiProxy: Remote<AIWorkerApi> | null = null;
+  private webllmModulePromise: Promise<WebLLMModule> | null = null;
+  private webllmChunkLoaded = false;
+  private llmWorker: Worker | null = null;
+  private llmEngine: WebWorkerMLCEngine | null = null;
   private loadedLlmModelId: string | null = null;
+  private onRuntimeChange?: (footprint: RuntimeFootprint) => void;
 
-  constructor() {
-    this.aiWorker = new Worker(new URL('./workers/ai.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    this.aiProxy = wrap<AIWorkerApi>(this.aiWorker);
+  constructor(options?: { onRuntimeChange?: (footprint: RuntimeFootprint) => void }) {
+    this.onRuntimeChange = options?.onRuntimeChange;
+  }
 
-    this.llmWorker = new Worker(new URL('./workers/llm.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    this.llmEngine = new WebWorkerMLCEngine(this.llmWorker);
+  getRuntimeFootprint(): RuntimeFootprint {
+    const modelMeta = this.loadedLlmModelId
+      ? LIGHTWEIGHT_WEBLLM_MODELS.find((m) => m.model_id === this.loadedLlmModelId)
+      : undefined;
+
+    return {
+      webllmChunkLoaded: this.webllmChunkLoaded,
+      aiWorkerActive: this.aiWorker !== null,
+      llmWorkerActive: this.llmWorker !== null,
+      loadedLlmModelId: this.loadedLlmModelId,
+      estimatedVramMB:
+        modelMeta?.vram_required_MB !== undefined ? Math.round(modelMeta.vram_required_MB) : null,
+    };
+  }
+
+  private emitRuntimeChange(): void {
+    this.onRuntimeChange?.(this.getRuntimeFootprint());
+  }
+
+  private getAiProxy(): Remote<AIWorkerApi> {
+    if (!this.aiWorker || !this.aiProxy) {
+      this.aiWorker = new Worker(new URL('./workers/ai.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      this.aiProxy = wrap<AIWorkerApi>(this.aiWorker);
+      this.emitRuntimeChange();
+    }
+    return this.aiProxy;
+  }
+
+  private async loadWebLLMModule(): Promise<WebLLMModule> {
+    if (!this.webllmModulePromise) {
+      this.webllmModulePromise = import('@mlc-ai/web-llm').then((mod) => {
+        this.webllmChunkLoaded = true;
+        this.emitRuntimeChange();
+        return mod;
+      });
+    }
+    return this.webllmModulePromise;
+  }
+
+  private async ensureLlmEngine(): Promise<{
+    engine: WebWorkerMLCEngine;
+    prebuiltAppConfig: AppConfig;
+  }> {
+    const mod = await this.loadWebLLMModule();
+    if (!this.llmWorker || !this.llmEngine) {
+      this.llmWorker = new Worker(new URL('./workers/llm.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      this.llmEngine = new mod.WebWorkerMLCEngine(this.llmWorker);
+      this.emitRuntimeChange();
+    }
+    return {
+      engine: this.llmEngine,
+      prebuiltAppConfig: mod.prebuiltAppConfig,
+    };
+  }
+
+  private destroyLlmWorker(): void {
+    if (this.llmWorker) {
+      this.llmWorker.terminate();
+      this.llmWorker = null;
+    }
+    this.llmEngine = null;
+    this.loadedLlmModelId = null;
+    this.emitRuntimeChange();
   }
 
   async initEmbedding(
     config: EmbeddingInitConfig,
     onProgress?: (progress: ModelDownloadProgress) => void
   ): Promise<EmbeddingInitResult> {
-    return this.aiProxy.initEmbedding(
-      config,
-      onProgress ? proxy(onProgress) : undefined
-    );
+    return this.getAiProxy().initEmbedding(config, onProgress ? proxy(onProgress) : undefined);
   }
 
   async indexDocuments(docs: RagDocumentInput[]): Promise<RagIndexStats> {
-    return this.aiProxy.indexDocuments(docs);
+    return this.getAiProxy().indexDocuments(docs);
   }
 
   async searchIndex(
@@ -124,22 +167,31 @@ export class LocalAIClient {
     mode: SearchMode,
     limit = 5
   ): Promise<{ hits: RagSearchHit[]; searchMs: number }> {
-    return this.aiProxy.searchIndex(query, mode, limit);
+    return this.getAiProxy().searchIndex(query, mode, limit);
   }
 
   async getRagStats(): Promise<RagIndexStats> {
+    if (!this.aiProxy) {
+      return {
+        docCount: 0,
+        chunkCount: 0,
+        dimension: null,
+        lastEmbedMs: null,
+      };
+    }
     return this.aiProxy.getStats();
   }
 
   compareRetrieval(cases: RetrievalCase[]) {
-    return this.aiProxy.compareRetrieval(cases);
+    return this.getAiProxy().compareRetrieval(cases);
   }
 
   async clearRagIndex(): Promise<RagIndexStats> {
-    return this.aiProxy.clearIndex();
+    return this.getAiProxy().clearIndex();
   }
 
   async disposeEmbedding(): Promise<void> {
+    if (!this.aiProxy) return;
     await this.aiProxy.disposeEmbedding();
   }
 
@@ -148,7 +200,18 @@ export class LocalAIClient {
     mirror: WebLLMMirrorOptions,
     onProgress?: (progress: ModelDownloadProgress) => void
   ): Promise<void> {
-    this.llmEngine.setInitProgressCallback((report: InitProgressReport) => {
+    onProgress?.({
+      source: 'llm',
+      status: 'chunk',
+      progress: 0,
+      text: this.webllmChunkLoaded
+        ? '正在唤醒本地 WebLLM Worker…'
+        : '正在按需动态加载 WebLLM 运行时分包…',
+    });
+
+    const { engine, prebuiltAppConfig } = await this.ensureLlmEngine();
+
+    engine.setInitProgressCallback((report: InitProgressReport) => {
       onProgress?.({
         source: 'llm',
         status: report.progress >= 1 ? 'ready' : 'progress',
@@ -168,24 +231,25 @@ export class LocalAIClient {
     const errors: string[] = [];
     for (const wasmProxy of wasmProxies) {
       try {
-        this.llmEngine.setAppConfig(
-          rewriteModelMirror(prebuiltAppConfig, mirror, wasmProxy)
-        );
-        await this.llmEngine.reload(modelId);
+        engine.setAppConfig(rewriteModelMirror(prebuiltAppConfig, mirror, wasmProxy));
+        await engine.reload(modelId);
         this.loadedLlmModelId = modelId;
+        this.emitRuntimeChange();
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const label = wasmProxy ?? 'direct-github';
         console.warn(`[LocalAIClient] WebLLM 加载失败 (${label}):`, err);
         errors.push(`[${label}] ${msg}`);
-        // Only retry next WASM mirror if failure looks network/fetch/wasm related
         if (!/fetch|network|wasm|failed to load|timeout|cors/i.test(msg)) {
           break;
         }
       }
     }
 
+    if (!this.loadedLlmModelId) {
+      this.destroyLlmWorker();
+    }
     throw new Error(`WebLLM 模型加载失败（源 ${mirror.preset}）：${errors.join(' | ')}`);
   }
 
@@ -198,30 +262,37 @@ export class LocalAIClient {
     onDelta: (fullText: string) => void;
     signal?: AbortSignal;
   }): Promise<GenerationMetrics> {
-    if (!this.loadedLlmModelId) {
+    if (!this.loadedLlmModelId || !this.llmEngine) {
       throw new Error('本地 WebLLM 模型尚未加载。');
     }
 
+    const engine = this.llmEngine;
+    const activeModel = this.loadedLlmModelId;
     const { messages, onDelta, signal } = params;
     const startedAt = performance.now();
     let ttftMs: number | null = null;
     let fullText = '';
+    let usage: CompletionUsage | null = null;
 
     const onAbort = () => {
-      this.llmEngine.interruptGenerate();
+      engine.interruptGenerate();
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
     try {
-      const stream = await this.llmEngine.chat.completions.create({
+      const stream = await engine.chat.completions.create({
         messages,
         stream: true,
+        stream_options: { include_usage: true },
         temperature: 0.4,
         max_tokens: 1024,
       });
 
       for await (const chunk of stream) {
         if (signal?.aborted) break;
+        if (chunk.usage) {
+          usage = chunk.usage;
+        }
         const delta = chunk.choices[0]?.delta?.content ?? '';
         if (delta) {
           if (ttftMs === null) {
@@ -236,26 +307,85 @@ export class LocalAIClient {
     }
 
     const totalMs = Math.max(1, Math.round(performance.now() - startedAt));
-    const approxTokens = Math.max(1, Math.round(fullText.length / 2.2));
+
+    if (usage) {
+      const engineTtftMs =
+        usage.extra?.time_to_first_token_s > 0
+          ? Math.round(usage.extra.time_to_first_token_s * 1000)
+          : ttftMs;
+      const prefillTps =
+        usage.extra?.prefill_tokens_per_s > 0
+          ? Number(usage.extra.prefill_tokens_per_s.toFixed(1))
+          : null;
+      const decodeTps =
+        usage.extra?.decode_tokens_per_s > 0
+          ? Number(usage.extra.decode_tokens_per_s.toFixed(1))
+          : null;
+      const tpotMs =
+        usage.extra?.time_per_output_token_s > 0
+          ? Number((usage.extra.time_per_output_token_s * 1000).toFixed(1))
+          : null;
+
+      return {
+        target: 'local-webgpu',
+        model: activeModel,
+        ttftMs: engineTtftMs,
+        totalMs,
+        tpotMs,
+        outputChars: fullText.length,
+        promptTokens: usage.prompt_tokens,
+        completionTokens: usage.completion_tokens,
+        prefillTokensPerSec: prefillTps,
+        decodeTokensPerSec: decodeTps,
+        tokensPerSec: decodeTps,
+        tokenSource: 'exact',
+      };
+    }
+
+    const estPromptTokens = estimateMessagesTokens(messages);
+    const estCompletionTokens = estimateTokenCount(fullText);
     const decodeSeconds = Math.max(0.05, (totalMs - (ttftMs ?? 0)) / 1000);
+    const fallbackDecodeTps = Number((estCompletionTokens / decodeSeconds).toFixed(1));
+    const fallbackPrefillTps =
+      ttftMs && ttftMs > 0 ? Number((estPromptTokens / (ttftMs / 1000)).toFixed(1)) : null;
+    const fallbackTpotMs =
+      estCompletionTokens > 1
+        ? Number(((totalMs - (ttftMs ?? 0)) / (estCompletionTokens - 1)).toFixed(1))
+        : null;
 
     return {
       target: 'local-webgpu',
-      model: this.loadedLlmModelId,
+      model: activeModel,
       ttftMs,
       totalMs,
+      tpotMs: fallbackTpotMs,
       outputChars: fullText.length,
-      tokensPerSec: Number((approxTokens / decodeSeconds).toFixed(1)),
+      promptTokens: estPromptTokens,
+      completionTokens: estCompletionTokens,
+      prefillTokensPerSec: fallbackPrefillTps,
+      decodeTokensPerSec: fallbackDecodeTps,
+      tokensPerSec: fallbackDecodeTps,
+      tokenSource: 'estimated',
     };
   }
 
   async unloadLocalLLM(): Promise<void> {
-    await this.llmEngine.unload();
-    this.loadedLlmModelId = null;
+    if (this.llmEngine) {
+      try {
+        await this.llmEngine.unload();
+      } catch (err) {
+        console.warn('[LocalAIClient] WebLLM unload warning:', err);
+      }
+    }
+    this.destroyLlmWorker();
   }
 
   dispose(): void {
-    this.aiWorker.terminate();
-    this.llmWorker.terminate();
+    if (this.aiWorker) {
+      this.aiWorker.terminate();
+      this.aiWorker = null;
+      this.aiProxy = null;
+    }
+    this.destroyLlmWorker();
   }
 }

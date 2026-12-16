@@ -482,6 +482,22 @@ code {
   color: var(--ink-secondary);
 }
 
+.label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auto-release-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .input-stack {
   display: flex;
   flex-direction: column;

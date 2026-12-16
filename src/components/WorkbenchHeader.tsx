@@ -1,5 +1,6 @@
 import { Cpu, Database, HardDrive, MessageSquare } from 'lucide-react';
 import type { LocalAIController } from '../hooks/useLocalAI';
+import { formatCountdown } from '../kit/telemetry';
 
 export type ActiveTab = 'probe' | 'rag' | 'hybrid';
 
@@ -17,6 +18,32 @@ export function WorkbenchHeader({ ai, activeTab, onTabChange }: WorkbenchHeaderP
       : ai.capabilities.wasmSimdSupported
         ? 'pill warn'
         : 'pill err';
+
+  const llmPillClass = ai.llmReadyModel
+    ? 'pill ok'
+    : ai.llmLoading
+      ? 'pill info'
+      : ai.llmAutoReleaseNotice
+        ? 'pill warn'
+        : 'pill';
+
+  const llmPillLabel = ai.llmReadyModel
+    ? [
+        '已就绪',
+        ai.runtimeFootprint.estimatedVramMB
+          ? `~${ai.runtimeFootprint.estimatedVramMB}MB`
+          : null,
+        ai.llmIdleRemainingSec !== null
+          ? `空闲释 ${formatCountdown(ai.llmIdleRemainingSec)}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ai.llmLoading
+      ? '加载中…'
+      : ai.llmAutoReleaseNotice
+        ? '已空闲释显存'
+        : '未加载 · 按需分包';
 
   return (
     <>
@@ -47,9 +74,9 @@ export function WorkbenchHeader({ ai, activeTab, onTabChange }: WorkbenchHeaderP
                 ? '加载中…'
                 : '未加载'}
           </span>
-          <span className={ai.llmReadyModel ? 'pill ok' : ai.llmLoading ? 'pill info' : 'pill'}>
+          <span className={llmPillClass}>
             <span className="status-dot" />
-            WebLLM：{ai.llmReadyModel ? '已就绪' : ai.llmLoading ? '加载中…' : '未加载'}
+            WebLLM：{llmPillLabel}
           </span>
         </div>
       </header>

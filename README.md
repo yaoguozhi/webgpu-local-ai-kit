@@ -21,7 +21,10 @@
   - 支持 `auto` / `force-local` / `force-cloud` 路由策略与 `redact-pii` / `strict-block` 云端隐私模式；
   - **端侧脱敏上云 + 流式还原**：在无可用本地大模型或长文本分流场景下，浏览器自动将手机号、身份证、邮箱、`sk-...` 密钥及内网 IP 替换为 `{{PHONE_1}}` 等内存占位符后再外发云端，并在 SSE 流式返回过程中带缓冲防抖实时还原真实明文，提供可视化脱敏审计抽屉；
   - 对携带 `[隐私]` / `[保密]` / `[内网]` 整篇密级标记的请求始终硬阻断上云；内置免 Key 本地模拟云端 SSE 网关（`/api/mock-cloud/v1`）及 DeepSeek / 通义千问快捷模板。
-- **显存生命周期管理**：支持显式调用 `disposeEmbedding()` 与 `unloadLocalLLM()` 释放 GPU/WASM 资源，降低多标签页 OOM 风险。
+- **显存生命周期与首屏按需分包**：
+  - **首屏主包极限瘦身**：通过构建期轻量模型目录虚拟模块（`virtual:webllm-catalog`）+ `import('@mlc-ai/web-llm')` 动态分包 + 双 Worker 懒启动，首屏主包从 `6.0 MB` 降至 `~200 KB` 级别，未启用本地生成前零大模型 SDK 与零 Worker 线程开销；
+  - **真实阶段级推理遥测**：基于 `stream_options.include_usage` 输出精确 Prompt/Completion Token 数、首字延迟（TTFT）、Prefill 吞吐（`tok/s`）、Decode 解码吞吐（`tok/s`）与单 Token 间隔（TPOT `ms/tok`）；
+  - **空闲显存自动释放（VRAM Idle TTL）**：支持可配置空闲倒计时自动调用 `unload()` 释放 WebGPU 显存并销毁 `llm.worker` 回收 WASM 堆内存（磁盘缓存保留，支持秒级重载）。
 
 ---
 
@@ -81,6 +84,7 @@ webgpu-local-ai-kit/
         ├── modelCache.ts           # Cache API & OPFS 缓存统计与清理
         ├── chunker.ts              # 中英文 Markdown 重叠分块器
         ├── privacy.ts              # 端侧敏感实体识别、内存映射脱敏与跨帧 SSE 流式还原
+        ├── telemetry.ts            # Token 计量兜底估算与空闲倒计时格式化
         ├── router.ts               # 端云混合路由策略 & OpenAI 兼容 SSE 流式客户端
         ├── client.ts               # 统一管理双 Worker 与生命周期的 LocalAIClient
         └── workers/
