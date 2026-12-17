@@ -17,10 +17,13 @@
     "@huggingface/transformers": "^3.8.1",
     "@mlc-ai/web-llm": "^0.2.80",
     "@orama/orama": "^3.1.18",
+    "@streamdown/cjk": "^1.0.7",
+    "@streamdown/code": "^2.0.1",
     "comlink": "^4.4.2",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "streamdown": "^2.8.3"
   },
   "devDependencies": {
     "@types/react": "^19.1.2",

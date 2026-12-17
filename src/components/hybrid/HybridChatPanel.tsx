@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ChevronDown, Send, ShieldCheck, Square } from 'lucide-react';
+import { Brain, Check, ChevronDown, Copy, Send, ShieldCheck, Square, X } from 'lucide-react';
 import type { LocalAIController } from '../../hooks/useLocalAI';
+import { getReplyInterruption } from '../../kit/assistantReply';
 import type { RouteDecision } from '../../kit/types';
+import { AssistantMarkdown } from './AssistantMarkdown';
+
+const INTERRUPTION_LABELS = {
+  cancelled: '已中断',
+  length: '已达到输出长度限制，回答被截断',
+  thinking: '思考过程被中断',
+};
 
 const QUICK_PROMPTS = [
   '请核查节点 192.168.10.45 上密钥 sk-live9876543210abcdef 的限流告警并通知 13812345678',
@@ -21,6 +29,33 @@ function formatRouteBadge(decision: RouteDecision): { className: string; label: 
     default:
       return { className: 'pill info', label: 'cloud-api' };
   }
+}
+
+function CopyAnswerButton({ content }: { content: string }) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+
+  useEffect(() => {
+    if (status === 'idle') return;
+    const timer = window.setTimeout(() => setStatus('idle'), 2000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  const copyAnswer = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setStatus('copied');
+    } catch {
+      setStatus('failed');
+    }
+  };
+
+  const Icon = { idle: Copy, copied: Check, failed: X }[status];
+  const label = { idle: '复制回答原文', copied: '已复制', failed: '复制失败，请手动复制' }[status];
+  return (
+    <button type="button" className="copy-answer" title={label} aria-label={label} onClick={copyAnswer}>
+      <Icon size={15} />
+    </button>
+  );
 }
 
 interface HybridChatPanelProps {
@@ -62,7 +97,7 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
   };
 
   return (
-    <section className="card">
+    <section className="card chat-panel">
       <div className="card-title">
         <span>端云混合对话 + Benchmark 实时观测</span>
         <label className="checkbox-label">
@@ -95,8 +130,15 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
             </div>
           </div>
         ) : (
-          ai.chatTurns.map((turn) => {
+          ai.chatTurns.map((turn, index) => {
             const badge = turn.routeDecision ? formatRouteBadge(turn.routeDecision) : null;
+            const isAssistant = turn.role === 'assistant';
+            const streaming = isAssistant && ai.streaming && index === ai.chatTurns.length - 1;
+            const retrieving = streaming && !turn.routeDecision;
+            const blocked = turn.routeDecision?.target === 'blocked';
+            const hasAnswer = isAssistant && !retrieving && !blocked && turn.content.trim().length > 0;
+            const thinking = streaming && turn.thinking?.pending;
+            const interruption = getReplyInterruption(turn);
             return (
               <div key={turn.id} className={`msg ${turn.role}`}>
                 {turn.routeDecision && badge && (
@@ -105,13 +147,35 @@ export function HybridChatPanel({ ai }: HybridChatPanelProps) {
                       <span className="status-dot" />
                       {badge.label}
                     </span>
-                    {turn.routeDecision.target !== 'blocked' && (
-                      <span className="muted">{turn.routeDecision.reason}</span>
-                    )}
+                    {!blocked && <span className="muted">{turn.routeDecision.reason}</span>}
+                    {hasAnswer && !streaming && <CopyAnswerButton content={turn.content} />}
                   </div>
                 )}
 
-                <div>{turn.content || (turn.role === 'assistant' ? '正在生成回复…' : '')}</div>
+                {turn.thinking && (
+                  <details className="msg-thinking">
+                    <summary>
+                      <Brain size={14} />
+                      {thinking ? '正在思考…' : '思考过程'}
+                      <ChevronDown size={13} />
+                    </summary>
+                    <div className="msg-text">{turn.thinking.text}</div>
+                  </details>
+                )}
+
+                {hasAnswer && (
+                  <AssistantMarkdown content={turn.content} streaming={streaming} />
+                )}
+                {!hasAnswer && !thinking && !interruption && (
+                  <div className="msg-text">
+                    {isAssistant && !blocked && !retrieving
+                      ? (streaming ? '正在生成回复…' : '模型未返回正文')
+                      : turn.content}
+                  </div>
+                )}
+                {interruption && (
+                  <div className="muted" role="status">{INTERRUPTION_LABELS[interruption]}</div>
+                )}
 
                 {turn.redactionAudit && (
                   <details className="redaction-audit">

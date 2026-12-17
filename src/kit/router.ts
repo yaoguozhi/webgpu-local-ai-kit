@@ -1,3 +1,4 @@
+import { getReplyInterruption } from './assistantReply';
 import {
   containsSensitiveData,
   hasConfidentialClassificationTag,
@@ -29,13 +30,12 @@ export function completedChatHistory(turns: ChatTurn[]): ChatMessage[] {
   for (let i = turns.length - 1; i > 0 && messages.length < 4; i--) {
     const answer = turns[i];
     const question = turns[i - 1];
-    // Metrics are attached only after successful, uninterrupted generation.
-    if (answer.role === 'assistant' && answer.metrics && question.role === 'user') {
-      messages.unshift(
-        { role: 'user', content: question.content },
-        { role: 'assistant', content: answer.content }
-      );
-    }
+    if (answer.role !== 'assistant' || question.role !== 'user') continue;
+    if (!answer.metrics || getReplyInterruption(answer) || !answer.content.trim()) continue;
+    messages.unshift(
+      { role: 'user', content: question.content },
+      { role: 'assistant', content: answer.content }
+    );
   }
   return messages;
 }
@@ -205,6 +205,7 @@ export async function streamCloudChatCompletion(params: {
   const startedAt = performance.now();
   let ttftMs: number | null = null;
   let rawFullText = '';
+  let finishReason: string | undefined;
   let cloudUsage: { promptTokens: number; completionTokens: number } | null = null;
 
   const postCompletion = (includeUsage: boolean) =>
@@ -252,7 +253,7 @@ export async function streamCloudChatCompletion(params: {
 
     try {
       const parsed = JSON.parse(payload) as {
-        choices?: Array<{ delta?: { content?: string } }>;
+        choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       if (
@@ -265,7 +266,9 @@ export async function streamCloudChatCompletion(params: {
           completionTokens: parsed.usage.completion_tokens,
         };
       }
-      const delta = parsed.choices?.[0]?.delta?.content;
+      const choice = parsed.choices?.[0];
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice?.delta?.content;
       if (delta) {
         if (ttftMs === null) {
           ttftMs = Math.round(performance.now() - startedAt);
@@ -341,6 +344,7 @@ export async function streamCloudChatCompletion(params: {
     metrics: {
       target: redactionAudit ? 'cloud-redacted' : 'cloud-api',
       model: config.model,
+      finishReason,
       ttftMs,
       totalMs,
       tpotMs,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parseAssistantReply } from '../kit/assistantReply';
 import { LocalAIClient, getLightweightWebLLMModels } from '../kit/client';
 import { probeHardwareCapabilities } from '../kit/gpuProbe';
 import { resolveMirrorSource } from '../kit/mirror';
@@ -346,7 +347,7 @@ export function useLocalAI() {
       const updateAnswer = (patch: Partial<ChatTurn>) => {
         setChatTurns(prev => prev.map(turn => turn.id === assistantId ? { ...turn, ...patch } : turn));
       };
-      let answer = '';
+      let rawAnswer = '';
 
       try {
         let citations: RagSearchHit[] = [];
@@ -381,8 +382,8 @@ export function useLocalAI() {
         if (blocked) return;
 
         const updateContent = (text: string) => {
-          answer = text;
-          updateAnswer({ content: text });
+          rawAnswer = text;
+          updateAnswer(parseAssistantReply(text, true));
         };
 
         const isCloudRoute =
@@ -412,14 +413,17 @@ export function useLocalAI() {
 
         controller.signal.throwIfAborted();
         updateAnswer({
+          ...parseAssistantReply(rawAnswer, false),
           metrics: outcome.metrics,
           redactionAudit: outcome.redactionAudit,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        updateAnswer({ content: controller.signal.aborted
-          ? [answer, '已中断'].filter(Boolean).join('\n\n')
-          : `⚠️ 推理执行失败：${message}` });
+        if (controller.signal.aborted) {
+          updateAnswer({ ...parseAssistantReply(rawAnswer, true), interrupted: true });
+        } else {
+          const message = err instanceof Error ? err.message : String(err);
+          updateAnswer({ content: `⚠️ 推理执行失败：${message}` });
+        }
       } finally {
         if (llmBusyRef.current) {
           llmBusyRef.current = false;

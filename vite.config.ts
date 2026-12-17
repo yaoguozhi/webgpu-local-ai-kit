@@ -155,7 +155,7 @@ function mockCloudOpenAiPlugin(): Plugin {
         res.setHeader('Connection', 'keep-alive');
 
         // Use 4-char chunks so multi-character placeholders like {{INTERNAL_IP_1}} split across SSE frames
-        const segments = replyText.match(/.{1,4}/gu) ?? [replyText];
+        const segments = replyText.match(/.{1,4}/gsu) ?? [replyText];
         let idx = 0;
         const timer = setInterval(() => {
           if (idx >= segments.length) {

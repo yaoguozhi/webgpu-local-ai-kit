@@ -806,6 +806,10 @@ textarea:focus-visible {
 }
 
 /* Chat Panel */
+.chat-panel {
+  min-width: 0;
+}
+
 .chat-box {
   min-height: 300px;
   max-height: 450px;
@@ -837,8 +841,46 @@ textarea:focus-visible {
   border-radius: 10px;
   font-size: 13.5px;
   line-height: 1.6;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.msg-text {
+  white-space: pre-wrap;
+}
+
+.msg-thinking {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.msg-thinking summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.msg-thinking summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-thinking summary:hover {
+  color: var(--ink-primary);
+}
+
+.msg-thinking[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+
+.msg-thinking .msg-text {
+  margin-top: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+.msg-thinking + :is(.chat-markdown, .msg-text) {
+  margin-top: 8px;
 }
 
 .msg.user {
@@ -864,6 +906,11 @@ textarea:focus-visible {
   padding-bottom: 8px;
   margin-bottom: 8px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.msg-header .muted {
+  flex: 1;
+  min-width: 0;
 }
 
 .msg-footer {

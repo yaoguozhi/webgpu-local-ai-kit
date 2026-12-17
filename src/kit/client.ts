@@ -273,6 +273,7 @@ export class LocalAIClient {
     let ttftMs: number | null = null;
     let fullText = '';
     let usage: CompletionUsage | null = null;
+    let finishReason: string | undefined;
 
     const onAbort = () => {
       engine.interruptGenerate();
@@ -285,7 +286,7 @@ export class LocalAIClient {
         stream: true,
         stream_options: { include_usage: true },
         temperature: 0.4,
-        max_tokens: 1024,
+        max_tokens: 4096,
       });
 
       for await (const chunk of stream) {
@@ -293,7 +294,9 @@ export class LocalAIClient {
         if (chunk.usage) {
           usage = chunk.usage;
         }
-        const delta = chunk.choices[0]?.delta?.content ?? '';
+        const choice = chunk.choices[0];
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        const delta = choice?.delta?.content;
         if (delta) {
           if (ttftMs === null) {
             ttftMs = Math.round(performance.now() - startedAt);
@@ -329,6 +332,7 @@ export class LocalAIClient {
       return {
         target: 'local-webgpu',
         model: activeModel,
+        finishReason,
         ttftMs: engineTtftMs,
         totalMs,
         tpotMs,
@@ -356,6 +360,7 @@ export class LocalAIClient {
     return {
       target: 'local-webgpu',
       model: activeModel,
+      finishReason,
       ttftMs,
       totalMs,
       tpotMs: fallbackTpotMs,

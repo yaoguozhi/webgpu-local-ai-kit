@@ -170,6 +170,7 @@ export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: stri
 export interface GenerationMetrics {
   target: 'local-webgpu' | 'cloud-api' | 'cloud-redacted';
   model: string;
+  finishReason?: string;
   ttftMs: number | null;
   totalMs: number;
   tpotMs?: number | null;
@@ -186,6 +187,8 @@ export interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  thinking?: { text: string; pending: boolean };
+  interrupted?: boolean;
   routeDecision?: RouteDecision;
   metrics?: GenerationMetrics;
   citations?: RagSearchHit[];
